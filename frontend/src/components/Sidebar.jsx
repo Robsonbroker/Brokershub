@@ -25,7 +25,7 @@ const Sidebar = () => {
     { path: '/dashboard', label: 'Dashboard', icon: House, roles: ['admin', 'corretor', 'diretoria'] },
     { path: '/kanban', label: 'CRM Kanban', icon: Kanban, roles: ['admin', 'corretor', 'diretoria'] },
     { path: '/ia', label: 'IA de Qualificação', icon: Robot, roles: ['admin', 'corretor', 'diretoria'] },
-    { path: '/corretores', label: 'Corretores', icon: UsersThree, roles: ['corretor'] },
+    { path: '/corretores', label: 'Meus Leads', icon: UsersThree, roles: ['corretor'] },
     { path: '/diretoria', label: 'Diretoria', icon: ChartBar, roles: ['admin', 'diretoria'] },
   ];
 

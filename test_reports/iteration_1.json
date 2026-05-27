@@ -1,0 +1,50 @@
+{
+  "summary": "Backend 100% functional (14/14 pytest passed including Claude AI qualification). Frontend critical issue: all inner pages (Dashboard, Kanban, IA, Diretoria) get stuck on infinite loading spinner after login. Sidebar renders OK and login flow works.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "CORS", "issue": "CORS_ORIGINS='*' combined with allow_credentials=True is rejected by browsers per spec; should set explicit origin (REACT_APP_BACKEND_URL or frontend origin). Currently still works because requests are same-origin via ingress, but is a latent bug."},
+      {"endpoint": "/api/auth/login", "issue": "No brute-force lockout after N failures (playbook recommends 5)."},
+      {"endpoint": "Cookies", "issue": "secure=False on cookies - acceptable for preview but should be True in production."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Dashboard/Kanban/IAQualificacao/Diretoria", "issue": "Pages stuck on infinite loading spinner after login. Sidebar renders, but content area never renders KPIs/cards/columns. Dashboard body lacks 'Total', 'Conversão', 'Qualificados'; Kanban lacks 'Novo'; Diretoria lacks 'Receita'/'CAC'.", "selector": ".loader / spinner inside main content area", "priority": "CRITICAL"},
+      {"component": "Sidebar", "issue": "Missing 'Área de Corretores' link (only Dashboard, CRM Kanban, IA de Qualificação, Diretoria visible). Corretores page exists in /pages but is not linked.", "selector": "sidebar nav", "priority": "HIGH"},
+      {"component": "Login form / Sidebar items", "issue": "Missing data-testid attributes on email/password inputs, submit button, sidebar nav items - hurts testability.", "selector": "input[type=email], input[type=password], nav a", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [
+      {"flow": "Authenticated data fetch after login", "issue": "All page-level GET requests appear not to populate state - spinner never resolves. Likely cause: API client not sending credentials (axios withCredentials missing) OR response shape mismatch (e.g., expecting array of {id} but seed leads created via /leads return list - backend returns Mongo docs minus _id, includes 'id'). Needs FE investigation: open Network tab and check /api/dashboard/stats, /api/leads requests after login. Backend works via direct curl/pytest.", "affected_selectors": ["main content spinner"]}
+    ],
+    "design_issues": [
+      {"screen": "Login", "issues": ["Premium dark-blue panel and form look professional; OK"]},
+      {"screen": "Sidebar", "issues": ["Dark navy sidebar with green admin badge matches spec; OK"]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/backend_test.py", "/app/test_reports/pytest/results.xml"],
+  "action_items": [
+    "URGENT: Fix frontend data fetching - likely axios/fetch missing withCredentials:true so JWT httpOnly cookies aren't sent on subsequent API calls, causing 401 and infinite spinner. Check src/lib/api or src/contexts/AuthContext.",
+    "Add 'Corretores' link to sidebar navigation (page exists but unreachable).",
+    "Add data-testid attributes to login inputs, submit button, sidebar links, KPI cards, kanban columns, AI qualify button.",
+    "Set CORS_ORIGINS to explicit frontend URL instead of '*' to be compatible with credentials.",
+    "Consider brute-force lockout on /api/auth/login (5 failed attempts) per auth playbook."
+  ],
+  "critical_code_review_comments": [
+    "server.py is 698 lines - should be split into routers (auth, leads, ai, dashboard, brokers) and a seed module.",
+    "CORS allow_origins='*' with allow_credentials=True is spec-invalid.",
+    "AI classification parsing is brittle - simply substring-matches 'quente/frio' in Portuguese response; could mis-classify (e.g., 'não é quente'). Recommend structured output (JSON response from Claude).",
+    "Score assignment is hardcoded (30/50/80) rather than parsed from AI response.",
+    "get_current_user uses ObjectId(payload['sub']) - will 500 if sub is malformed; should catch InvalidId.",
+    "No rate limiting on /api/ai/qualify or /api/ai/chat - costly endpoints.",
+    "Seed runs on every startup with idempotent guards (good), but admin update_one only runs when admin doesn't exist; password sync branch is present which is good."
+  ],
+  "updated_files": ["/app/backend/tests/backend_test.py"],
+  "success_rate": {"backend": "100%", "frontend": "20% (login + sidebar render only; all data pages broken)"},
+  "test_credentials": "admin@orquestrador.com / Admin@2026 ; carlos.silva@orquestrador.com / corretor123",
+  "seed_data_creation": "Used existing seed (5 users, 30 leads). Created TEST_Lead via POST /api/leads during testing - left in DB.",
+  "retest_needed": true,
+  "main_agent_can_self_test": false,
+  "context_for_next_testing_agent": "Backend pytest at /app/backend/tests/backend_test.py passes 14/14. Frontend login works and sidebar renders, but every inner page (Dashboard, Kanban, IA, Diretoria) is stuck on a loading spinner. Strongly suspect axios is not configured with withCredentials:true so the httpOnly access_token cookie isn't sent on subsequent /api requests. After main agent fixes, re-run playwright covering: dashboard KPI cards, kanban columns appear with leads, IA qualify flow calls /api/ai/qualify and renders classification/score, Diretoria shows broker ranking.",
+  "rca of the issue": "Hypothesis: frontend HTTP client does not include credentials (cookies) when calling /api/* endpoints. Initial /api/auth/login succeeds because Set-Cookie is honored, but subsequent GETs (e.g., /api/dashboard/stats, /api/leads) likely return 401 because the access_token cookie isn't transmitted - leaving UI in perpetual loading state. Reproduction: log in as admin, open DevTools Network tab on dashboard, observe API requests. Mitigation: in axios instance set `withCredentials: true` (or fetch `credentials: 'include'`); ensure baseURL uses REACT_APP_BACKEND_URL; verify backend CORS allow_origins includes the exact frontend origin (not '*') when allow_credentials=True."
+}

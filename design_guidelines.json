@@ -1,0 +1,98 @@
+{
+  "project_name": "Orquestrador de Leads Imobiliários",
+  "theme": "Light",
+  "archetype": "Archetype 4: Swiss & High-Contrast (Adapted for Corporate SaaS with Dark Blue and Green accents)",
+  "vibe": "Premium, modern, clean, corporate. Think Kommo CRM, Hubspot, and Pipedrive.",
+  "colors": {
+    "background_app": "#F8FAFC",
+    "surface_card": "#FFFFFF",
+    "sidebar_bg": "#0F172A",
+    "sidebar_text": "#F8FAFC",
+    "sidebar_text_muted": "#94A3B8",
+    "sidebar_active": "#1E293B",
+    "primary": "#1E3A8A",
+    "primary_hover": "#1E40AF",
+    "accent_green": "#10B981",
+    "accent_green_hover": "#059669",
+    "text_main": "#0F172A",
+    "text_muted": "#475569",
+    "border_color": "#E2E8F0",
+    "kanban_board_bg": "#F1F5F9",
+    "status": {
+      "novo": "#3B82F6",
+      "ia_atendendo": "#8B5CF6",
+      "qualificado": "#10B981",
+      "quente": "#EF4444",
+      "morno": "#F59E0B",
+      "frio": "#64748B",
+      "perdido": "#1E293B"
+    }
+  },
+  "typography": {
+    "heading_font": "Manrope",
+    "body_font": "IBM Plex Sans",
+    "hierarchy": {
+      "h1_dashboard": "text-2xl sm:text-3xl font-bold tracking-tight text-slate-900",
+      "h2_section": "text-xl font-semibold tracking-tight text-slate-900",
+      "h3_card": "text-base font-semibold text-slate-900",
+      "body": "text-sm text-slate-600 leading-relaxed",
+      "small_label": "text-xs font-medium uppercase tracking-[0.05em] text-slate-500"
+    }
+  },
+  "layout_and_spacing": {
+    "strategy": "Control Room Grid (Dense, functional, analytical)",
+    "sidebar": "Fixed left sidebar, width 260px, dark theme (#0F172A), with subtle borders for sectioning.",
+    "topbar": "Sticky topbar, h-16, white background, border-b border-slate-200. Contains search, notifications, and user profile.",
+    "main_content": "pt-16 pl-0 md:pl-[260px] min-h-screen bg-slate-50",
+    "padding_system": "Use p-6 or p-8 for outer dashboard containers. p-4 or p-5 for inner cards and widgets.",
+    "kanban_layout": "Horizontal scroll layout (overflow-x-auto) with fixed column widths (w-72 or w-80). Gap-4 between columns. Use pure HTML/Tailwind for drag-and-drop structure rather than rigid cards."
+  },
+  "components_strategy": {
+    "cards": "Flat background (bg-white), 1px subtle border (border-slate-200), rounded-xl, no shadow by default, subtle hover:shadow-md for interactive cards.",
+    "kanban_cards": "bg-white border border-slate-200 rounded-lg p-3 hover:border-slate-300 hover:shadow-sm transition-all cursor-grab active:cursor-grabbing. Left border accent color-coded by lead status.",
+    "buttons": "Rounded-lg. Primary button uses bg-blue-900. Success/action buttons use bg-emerald-500. Add text-white explicitly. Include hover lifts (-translate-y-[1px]).",
+    "kpi_metrics": "Minimalist bento-grid. Display large number (text-3xl font-bold), label, and a small trend indicator (e.g. +12% in green bg-emerald-50 text-emerald-600 rounded-full px-2 py-0.5 text-xs).",
+    "inputs": "Shadcn inputs customized with rounded-lg, border-slate-300, focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500.",
+    "badges": "Rounded-md px-2 py-1 text-xs font-medium. Tinted backgrounds based on status (e.g., bg-blue-50 text-blue-700)."
+  },
+  "motion_and_interaction": {
+    "hover_states": "All interactive elements must change state. Cards lift slightly, buttons darken.",
+    "focus_states": "High contrast focus rings required on inputs and buttons for accessibility.",
+    "transitions": "Use 'transition-all duration-200 ease-in-out' globally for color and transform changes."
+  },
+  "testing_attributes": "CRITICAL: Every interactive element (buttons, tabs, inputs, cards) MUST include a 'data-testid' attribute (e.g., data-testid='login-button', data-testid='kanban-column-novo').",
+  "icons": {
+    "library": "@phosphor-icons/react",
+    "style": "Duotone or Regular weight for dashboard density and premium feel."
+  },
+  "media": {
+    "login_background": {
+      "url": "https://images.unsplash.com/photo-1515263487990-61b07816b324?crop=entropy&cs=srgb&fm=jpg&ixid=M3w3NDQ2NDN8MHwxfHNlYXJjaHwxfHxtb2Rlcm4lMjBjb3Jwb3JhdGUlMjByZWFsJTIwZXN0YXRlJTIwYnVpbGRpbmd8ZW58MHx8fHwxNzc5ODQ3MDAwfDA&ixlib=rb-4.1.0&q=85",
+      "description": "Black and white concrete building low-angle photography. Use with a dark blue or gradient overlay (bg-slate-900/80) to ensure high contrast for the login form."
+    },
+    "avatars": [
+      {
+        "url": "https://images.unsplash.com/photo-1560250097-0b93528c311a?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjA2MjJ8MHwxfHNlYXJjaHwxfHxwcm9mZXNzaW9uYWwlMjBidXNpbmVzcyUyMHBvcnRyYWl0fGVufDB8fHx8MTc3OTg0NzAwMHww&ixlib=rb-4.1.0&q=85",
+        "description": "Professional male avatar for broker or director."
+      },
+      {
+        "url": "https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjA2MjJ8MHwxfHNlYXJjaHwyfHxwcm9mZXNzaW9uYWwlMjBidXNpbmVzcyUyMHBvcnRyYWl0fGVufDB8fHx8MTc3OTg0NzAwMHww&ixlib=rb-4.1.0&q=85",
+        "description": "Professional female avatar for broker or lead."
+      },
+      {
+        "url": "https://images.unsplash.com/photo-1676989880361-091e12efc056?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjA2MjJ8MHwxfHNlYXJjaHw0fHxwcm9mZXNzaW9uYWwlMjBidXNpbmVzcyUyMHBvcnRyYWl0fGVufDB8fHx8MTc3OTg0NzAwMHww&ixlib=rb-4.1.0&q=85",
+        "description": "Professional male avatar with beard for broker or partner."
+      }
+    ]
+  },
+  "instructions_to_main_agent": [
+    "Install Google Fonts 'Manrope' (headings) and 'IBM Plex Sans' (body) in index.html.",
+    "Install @phosphor-icons/react for professional, premium icons suitable for a CRM.",
+    "Avoid standard Vercel/Shadcn generic looks. Heavily customize border radii (rounded-lg/xl) and colors to match the blue/green premium palette.",
+    "For the Kanban board, do not force components into fixed grid constraints; use a horizontal scroll layout with distinct columns and pure HTML/Tailwind.",
+    "Ensure the AI Qualification system has a dedicated visual indicator, such as an 'AI Atendendo' column in the Kanban, and subtle glowing/sparkle effects (using border-violet-500/50 or similar) for AI-driven actions.",
+    "Implement 'data-testid' on all interactive elements. Do not skip this step.",
+    "Make sure the left sidebar is dark (#0F172A) to anchor the corporate identity, while the main dashboard area is light, breathable, and highly legible.",
+    "DO NOT use placeholder URLs. Use the provided image URLs for background and avatars."
+  ]
+}

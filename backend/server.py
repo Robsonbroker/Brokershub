@@ -807,6 +807,156 @@ async def mark_all_notifications_read(current_user: dict = Depends(get_current_u
     
     return {"success": True}
 
+# ===== FOLLOW-UP IA ENDPOINTS =====
+
+class FollowupGenerateRequest(BaseModel):
+    lead_id: str
+    tone: Optional[str] = "profissional"  # profissional, amigavel, urgente
+    channel: Optional[str] = "whatsapp"  # whatsapp, email, sms
+    context: Optional[str] = None  # Custom context from broker
+
+class FollowupSaveRequest(BaseModel):
+    lead_id: str
+    message: str
+    channel: str
+    status: Optional[str] = "approved"  # draft, approved, sent
+
+@api_router.post("/ai/followup/generate")
+async def generate_followup(request: FollowupGenerateRequest, current_user: dict = Depends(get_current_user)):
+    """Gera mensagem personalizada de follow-up usando IA Claude"""
+    lead = await db.leads.find_one({"id": request.lead_id})
+    if not lead:
+        raise HTTPException(status_code=404, detail="Lead não encontrado")
+    
+    # Build rich context from lead data
+    ai_data = lead.get("ai_data", {}) or {}
+    
+    lead_context = f"""Dados do Lead:
+- Nome: {lead['name']}
+- Empreendimento de interesse: {lead.get('enterprise', 'Não especificado')}
+- Origem: {lead.get('source', 'N/A')}
+- Classificação: {lead.get('classification', 'N/A')}
+- Score: {lead.get('score', 'N/A')}/100
+"""
+    
+    if ai_data:
+        lead_context += f"""
+Perfil identificado pela qualificação:
+- Intenção: {ai_data.get('intencao_compra', 'N/A')}
+- Faixa de valor: {ai_data.get('faixa_valor', 'N/A')}
+- Prazo: {ai_data.get('prazo_compra', 'N/A')}
+- Região de interesse: {ai_data.get('regiao_interesse', 'N/A')}
+- Forma de pagamento: {ai_data.get('forma_pagamento', 'N/A')}
+"""
+    
+    tone_descriptions = {
+        "profissional": "tom profissional e formal, mas acolhedor",
+        "amigavel": "tom amigável e conversacional, próximo",
+        "urgente": "tom assertivo e com senso de urgência, destacando oportunidade limitada"
+    }
+    
+    channel_descriptions = {
+        "whatsapp": "mensagem de WhatsApp (até 4 linhas, com emojis pontuais)",
+        "email": "email completo com saudação, corpo e assinatura",
+        "sms": "SMS curto (até 160 caracteres, sem emojis)"
+    }
+    
+    tone_desc = tone_descriptions.get(request.tone, tone_descriptions["profissional"])
+    channel_desc = channel_descriptions.get(request.channel, channel_descriptions["whatsapp"])
+    
+    custom_context = f"\n\nContexto adicional fornecido pelo corretor: {request.context}" if request.context else ""
+    
+    chat = LlmChat(
+        api_key=os.environ['EMERGENT_LLM_KEY'],
+        session_id=f"followup_{request.lead_id}_{datetime.now(timezone.utc).timestamp()}",
+        system_message=f"""Você é um especialista em vendas imobiliárias no Brasil, escrevendo mensagens de follow-up personalizadas.
+
+Regras:
+- Use {tone_desc}
+- Formato: {channel_desc}
+- Mensagem em português brasileiro
+- Personalize com base nos dados do lead (nunca seja genérico)
+- Cite o empreendimento específico quando disponível
+- Adapte ao prazo de compra identificado
+- Não invente preços ou condições específicas
+- Termine com call-to-action claro (perguntar disponibilidade, agendar visita, etc)
+- IMPORTANTE: Responda APENAS com o texto da mensagem, sem comentários, sem markdown, sem JSON wrapping."""
+    ).with_model("anthropic", "claude-sonnet-4-6")
+    
+    user_message = UserMessage(text=f"""{lead_context}{custom_context}
+
+Gere uma mensagem de follow-up personalizada para reengajar este lead.""")
+    
+    try:
+        ai_message = await chat.send_message(user_message)
+        # Clean up potential markdown wrappers
+        ai_message = ai_message.strip()
+        if ai_message.startswith('"') and ai_message.endswith('"'):
+            ai_message = ai_message[1:-1]
+        if ai_message.startswith('```') and ai_message.endswith('```'):
+            ai_message = '\n'.join(ai_message.split('\n')[1:-1])
+        
+        return {
+            "message": ai_message,
+            "lead_name": lead["name"],
+            "channel": request.channel,
+            "tone": request.tone
+        }
+    except Exception as e:
+        logger.error(f"Error generating followup: {e}")
+        raise HTTPException(status_code=500, detail=f"Erro ao gerar mensagem: {str(e)}")
+
+
+@api_router.post("/followups")
+async def save_followup(request: FollowupSaveRequest, current_user: dict = Depends(get_current_user)):
+    """Salva follow-up gerado/editado e marca como enviado"""
+    lead = await db.leads.find_one({"id": request.lead_id})
+    if not lead:
+        raise HTTPException(status_code=404, detail="Lead não encontrado")
+    
+    import uuid
+    followup_id = str(uuid.uuid4())
+    followup_doc = {
+        "id": followup_id,
+        "lead_id": request.lead_id,
+        "message": request.message,
+        "channel": request.channel,
+        "status": request.status,
+        "sent_by_id": current_user.get("id") or current_user.get("_id"),
+        "sent_by_name": current_user.get("name", "Sistema"),
+        "created_at": datetime.now(timezone.utc),
+        "sent_at": datetime.now(timezone.utc) if request.status == "sent" else None,
+    }
+    await db.followups.insert_one(followup_doc)
+    
+    # Log timeline event
+    await db.events.insert_one({
+        "lead_id": request.lead_id,
+        "type": "followup",
+        "title": f"Follow-up enviado via {request.channel}",
+        "description": request.message[:150] + ("..." if len(request.message) > 150 else ""),
+        "metadata": {"channel": request.channel, "full_message": request.message},
+        "user_id": current_user.get("id") or current_user.get("_id"),
+        "user_name": current_user.get("name", "Sistema"),
+        "timestamp": datetime.now(timezone.utc)
+    })
+    
+    # Update lead's last_interaction
+    await db.leads.update_one(
+        {"id": request.lead_id},
+        {"$set": {"last_interaction": datetime.now(timezone.utc)}}
+    )
+    
+    followup_doc.pop("_id", None)
+    return followup_doc
+
+
+@api_router.get("/leads/{lead_id}/followups")
+async def get_lead_followups(lead_id: str, current_user: dict = Depends(get_current_user)):
+    """Lista histórico de follow-ups de um lead"""
+    followups = await db.followups.find({"lead_id": lead_id}, {"_id": 0}).sort("created_at", -1).to_list(100)
+    return {"followups": followups}
+
 # ===== STARTUP EVENTS =====
 
 @app.on_event("startup")
@@ -820,6 +970,8 @@ async def startup_event():
     await db.events.create_index("timestamp")
     await db.notifications.create_index("user_id")
     await db.notifications.create_index("timestamp")
+    await db.followups.create_index("lead_id")
+    await db.followups.create_index("created_at")
     
     # Seed admin
     admin_email = os.environ.get("ADMIN_EMAIL", "admin@orquestrador.com")

@@ -273,3 +273,134 @@ class TestAssignment:
         t = admin_session.get(f"{BASE_URL}/api/leads/{lead_id}/timeline", timeout=20).json()
         types = [e["type"] for e in t["timeline"]]
         assert "assignment" in types
+
+
+# --- Follow-up IA tests (Iteration 4) ---
+class TestFollowupAI:
+    """Tests for AI follow-up generation, save, history, timeline events"""
+
+    @pytest.fixture(scope="class")
+    def followup_lead(self):
+        """Create a lead with rich data for follow-up tests"""
+        s = requests.Session()
+        s.post(f"{BASE_URL}/api/auth/login", json=ADMIN, timeout=20)
+        payload = {
+            "name": "TEST_FollowupLead",
+            "phone": "(11) 95555-5555",
+            "email": "followup_lead@test.com",
+            "source": "WhatsApp",
+            "enterprise": "Residencial Premium Vila Olimpia",
+        }
+        c = s.post(f"{BASE_URL}/api/leads", json=payload, timeout=20).json()
+        # Qualify so we get ai_data
+        s.post(f"{BASE_URL}/api/ai/qualify",
+               json={"lead_id": c["id"],
+                     "message": "Quero apartamento 3 quartos zona sul, financiamento Caixa, ate R$900mil, fechamento em 60 dias"},
+               timeout=90)
+        return c["id"]
+
+    def test_followup_generate_whatsapp_amigavel(self, admin_session, followup_lead):
+        r = admin_session.post(f"{BASE_URL}/api/ai/followup/generate",
+                               json={"lead_id": followup_lead,
+                                     "tone": "amigavel",
+                                     "channel": "whatsapp"},
+                               timeout=60)
+        assert r.status_code == 200, r.text
+        d = r.json()
+        assert "message" in d and isinstance(d["message"], str)
+        assert len(d["message"]) > 10
+        assert d["channel"] == "whatsapp"
+        assert d["tone"] == "amigavel"
+        assert d["lead_name"] == "TEST_FollowupLead"
+
+    def test_followup_generate_email_profissional(self, admin_session, followup_lead):
+        r = admin_session.post(f"{BASE_URL}/api/ai/followup/generate",
+                               json={"lead_id": followup_lead,
+                                     "tone": "profissional",
+                                     "channel": "email",
+                                     "context": "Tenho nova unidade com varanda gourmet disponivel"},
+                               timeout=60)
+        assert r.status_code == 200, r.text
+        d = r.json()
+        assert d["channel"] == "email"
+        assert len(d["message"]) > 30  # email longer
+
+    def test_followup_generate_sms_urgente(self, admin_session, followup_lead):
+        r = admin_session.post(f"{BASE_URL}/api/ai/followup/generate",
+                               json={"lead_id": followup_lead,
+                                     "tone": "urgente",
+                                     "channel": "sms"},
+                               timeout=60)
+        assert r.status_code == 200, r.text
+        d = r.json()
+        assert d["channel"] == "sms"
+
+    def test_followup_generate_lead_not_found(self, admin_session):
+        r = admin_session.post(f"{BASE_URL}/api/ai/followup/generate",
+                               json={"lead_id": "nonexistent-id",
+                                     "tone": "profissional",
+                                     "channel": "whatsapp"},
+                               timeout=30)
+        assert r.status_code == 404
+
+    def test_followup_generate_requires_auth(self):
+        r = requests.post(f"{BASE_URL}/api/ai/followup/generate",
+                          json={"lead_id": "x", "tone": "profissional", "channel": "whatsapp"},
+                          timeout=20)
+        assert r.status_code == 401
+
+    def test_followup_save_and_history_and_timeline(self, admin_session, followup_lead):
+        # Save follow-up
+        msg = "Ola TEST! Tenho novidades sobre o Residencial Premium. Posso enviar fotos?"
+        r = admin_session.post(f"{BASE_URL}/api/followups",
+                               json={"lead_id": followup_lead,
+                                     "message": msg,
+                                     "channel": "whatsapp",
+                                     "status": "sent"},
+                               timeout=20)
+        assert r.status_code == 200, r.text
+        d = r.json()
+        assert d["lead_id"] == followup_lead
+        assert d["message"] == msg
+        assert d["channel"] == "whatsapp"
+        assert d["status"] == "sent"
+        assert "id" in d
+        assert "_id" not in d  # Mongo ObjectId must be excluded
+
+        # Verify history endpoint
+        h = admin_session.get(f"{BASE_URL}/api/leads/{followup_lead}/followups", timeout=20)
+        assert h.status_code == 200
+        hd = h.json()
+        assert "followups" in hd
+        assert isinstance(hd["followups"], list)
+        assert len(hd["followups"]) >= 1
+        # most recent first
+        assert hd["followups"][0]["message"] == msg
+        assert hd["followups"][0]["channel"] == "whatsapp"
+
+        # Verify timeline event of type 'followup'
+        t = admin_session.get(f"{BASE_URL}/api/leads/{followup_lead}/timeline", timeout=20).json()
+        types = [e["type"] for e in t["timeline"]]
+        assert "followup" in types
+
+        # Verify last_interaction updated on lead
+        lead = admin_session.get(f"{BASE_URL}/api/leads/{followup_lead}", timeout=20).json()
+        assert lead.get("last_interaction") is not None
+
+    def test_followup_save_lead_not_found(self, admin_session):
+        r = admin_session.post(f"{BASE_URL}/api/followups",
+                               json={"lead_id": "nonexistent",
+                                     "message": "test",
+                                     "channel": "whatsapp",
+                                     "status": "sent"},
+                               timeout=20)
+        assert r.status_code == 404
+
+    def test_followups_history_empty_lead(self, admin_session):
+        # Create fresh lead with no follow-ups
+        c = admin_session.post(f"{BASE_URL}/api/leads",
+                               json={"name": "TEST_NoFollowup", "phone": "(11) 96666-6666", "source": "Site"},
+                               timeout=20).json()
+        r = admin_session.get(f"{BASE_URL}/api/leads/{c['id']}/followups", timeout=20)
+        assert r.status_code == 200
+        assert r.json()["followups"] == []

@@ -1,0 +1,38 @@
+{
+  "summary": "ITERAÇÃO 4 (Follow-up IA): Validadas 3 novas APIs e fluxo completo de UI. Backend pytest 32/32 PASS (24 regression + 8 novos): generate (whatsapp/amigavel, email/profissional, sms/urgente), save com timeline event 'followup' + last_interaction atualizada, history retorna lista ordenada por created_at desc, 404 para lead inexistente, 401 sem auth, history vazio para lead novo. Frontend E2E: Kanban → modal abre com 3 tabs (Detalhes, Histórico Completo, ✨ Follow-up IA) → seleciono tom amigável + canal WhatsApp + contexto custom → Claude gera mensagem personalizada de 296 chars em ~10s citando o nome do lead com emoji 😊 → edito a mensagem → Aprovar e Enviar cria item no histórico (ícone WhatsApp, sent_by, timestamp pt-BR) → aba Timeline mostra evento 'Follow-up enviado via whatsapp' com preview. Tudo funcionando.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "/api/ai/followup/generate", "issue": "Geração leva ~8-15s (Claude Sonnet). UI já mostra spinner 'IA gerando mensagem...' (bom UX). Sem cache: cada clique regenera (esperado pois config muda)."},
+      {"endpoint": "/api/followups", "issue": "Não valida channel contra ['whatsapp','email','sms'] (Pydantic aceita qualquer string). Sugestão: usar Literal[\"whatsapp\",\"email\",\"sms\"]."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/backend_test.py", "/app/test_reports/pytest/results.xml"],
+  "action_items": [
+    "(BAIXA) Validar channel via Literal em FollowupSaveRequest/FollowupGenerateRequest para evitar valores inválidos persistirem.",
+    "(BAIXA - persistente) server.py agora com 1142 linhas (cresceu de 990 → 1142). Modularizar em routers (followups, ai, notifications) é crítico para manutenção."
+  ],
+  "critical_code_review_comments": [
+    "Endpoint /api/ai/followup/generate (server.py 824-907) constrói contexto rico a partir de ai_data, tone_descriptions e channel_descriptions mapeados. Sanitiza markdown wrappers (```...``` e aspas). System prompt orienta CTAs e proibe inventar preços. Boa engenharia de prompt.",
+    "Endpoint /api/followups (server.py 910-951) cria followup_doc com UUID, dispara evento timeline tipo 'followup' e atualiza lead.last_interaction. Faz pop('_id') antes de retornar. Correto.",
+    "Endpoint /api/leads/{lead_id}/followups (server.py 954-958) usa projection {_id: 0} desde a query (eficiente). Sort desc por created_at. Limita 100 (ok).",
+    "FollowupGenerator.jsx: state bem isolado (tone/channel/context/message/history). fetchHistory após sendMessage atualiza UI sem reload. data-testids completos (followup-tone-select, followup-channel-select, followup-context-input, generate-followup-button, followup-message-editor, send-followup-button, regenerate-button, discard-followup-button, followup-history-{id}). Toasts via sonner.",
+    "Kanban.jsx modal com 3 tabs (tab-details, tab-timeline, tab-followup) - troca de tab via setActiveTab state, sem recarregar dados. Bom.",
+    "PERSISTENTE: server.py 1142 linhas (cresceu desde 990 na it.3). DRY/SRP violation. Modularização em routers virou crítica.",
+    "Sugestão menor: FollowupGenerator usa axios direto - poderia centralizar em api client com baseURL/withCredentials único (atualmente em todos os componentes).",
+    "FollowupSaveRequest.channel é Optional[str] sem validação enum - aceitaria 'pombo-correio'. Use Literal."
+  ],
+  "updated_files": ["/app/backend/tests/backend_test.py"],
+  "success_rate": {"backend": "100% (32/32 pytest passed em 51s)", "frontend": "100% (E2E completo: login → kanban → modal 3 tabs → gerar IA com Claude → editar → enviar → histórico → timeline event)"},
+  "test_credentials": "admin@orquestrador.com / Admin@2026 ; carlos.silva@orquestrador.com / corretor123",
+  "seed_data_creation": "Criado lead TEST_FollowupLead (qualificado com ai_data completo) + TEST_NoFollowup para teste de histórico vazio. Múltiplos follow-ups inseridos em db.followups. Eventos timeline tipo 'followup' criados.",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "Iteração 4 100% PASS. Backend pytest 32 tests (TestAuth, TestLeads, TestDashboard, TestBrokers, TestAI, TestTimeline, TestPredict, TestNotifications, TestAssignment, TestFollowupAI). Fluxo Follow-up IA completo: POST /api/ai/followup/generate (Claude Sonnet 4.6, ~10-15s) com tone (profissional/amigavel/urgente) + channel (whatsapp/email/sms) + context opcional → POST /api/followups salva + cria timeline event 'followup' + atualiza last_interaction → GET /api/leads/{id}/followups retorna histórico sorted desc. UI: Kanban modal com tabs Detalhes/Histórico/Follow-up IA. Único débito: server.py 1142 linhas precisa split em routers urgentemente, e FollowupSaveRequest.channel deveria ser Literal.",
+  "rca of the issue": "N/A - sem bugs nesta iteração. Todos os 32 testes passaram no primeiro run. Frontend E2E também sem retry."
+}

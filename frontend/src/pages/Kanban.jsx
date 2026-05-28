@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import axios from 'axios';
 import Layout from '../components/Layout';
 import LeadTimeline from '../components/LeadTimeline';
+import FollowupGenerator from '../components/FollowupGenerator';
 import {
   Phone,
   EnvelopeSimple,
@@ -184,6 +185,17 @@ const LeadDetailModal = ({ lead, onClose }) => {
             >
               Histórico Completo
             </button>
+            <button
+              onClick={() => setActiveTab('followup')}
+              className={`px-4 py-2 text-sm font-medium transition-colors border-b-2 ${
+                activeTab === 'followup'
+                  ? 'border-purple-600 text-purple-600'
+                  : 'border-transparent text-slate-500 hover:text-slate-700'
+              }`}
+              data-testid="tab-followup"
+            >
+              ✨ Follow-up IA
+            </button>
           </div>
         </div>
 
@@ -294,6 +306,7 @@ const LeadDetailModal = ({ lead, onClose }) => {
           )}
 
           {activeTab === 'timeline' && <LeadTimeline leadId={lead.id} />}
+          {activeTab === 'followup' && <FollowupGenerator leadId={lead.id} leadName={lead.name} />}
         </div>
       </div>
     </div>

@@ -31,8 +31,12 @@ const PredictiveLeads = () => {
   if (loading) {
     return (
       <div className="bg-white rounded-xl border border-slate-200 p-6">
-        <div className="flex items-center justify-center py-12">
+        <div className="flex flex-col items-center justify-center py-12 gap-4">
           <div className="w-12 h-12 border-4 border-purple-600 border-t-transparent rounded-full animate-spin"></div>
+          <div className="text-center">
+            <p className="text-sm font-medium text-slate-900">IA Claude analisando leads...</p>
+            <p className="text-xs text-slate-500 mt-1">Calculando probabilidades de conversão</p>
+          </div>
         </div>
       </div>
     );

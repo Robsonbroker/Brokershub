@@ -27,7 +27,7 @@ Visual premium semelhante a Kommo CRM, Hubspot, Pipedrive, Monday, RD Station CR
 - 30+ leads simulados brasileiros
 - Design corporativo premium (azul navy + verde esmeralda)
 
-## What's Been Implemented (27/02/2026)
+## What's Been Implemented (27-28/02/2026)
 
 ### Backend (server.py)
 - Sistema completo de autenticação JWT com bcrypt
@@ -53,6 +53,41 @@ Visual premium semelhante a Kommo CRM, Hubspot, Pipedrive, Monday, RD Station CR
 ## Testes Realizados
 - Iteração 1: Backend 14/14 pytest passou, Frontend 20% (CORS issue identificado)
 - Iteração 2: Backend 100%, Frontend 100% (5/5 fluxos críticos) - CORS corrigido, withCredentials validado
+- Iteração 3: Backend 24/24 pytest passou, Frontend 100% (4/4) - Validadas 4 novas features
+
+## Iteração 3 - Novas Funcionalidades (28/02/2026)
+
+### Score Real da IA (Item 2)
+- Endpoint /api/ai/qualify agora pede JSON estruturado ao Claude
+- Parser com regex + json.loads + fallback try/except
+- ai_data dict salvo no lead com: score, classification, intencao_compra, faixa_valor, prazo_compra, regiao_interesse, forma_pagamento, resumo
+- Modal do Kanban exibe ai_data em painel roxo dedicado
+
+### Histórico Completo de Interações (Item 4)
+- Nova collection `events` com eventos automáticos
+- Endpoint /api/leads/{lead_id}/timeline combina events + conversations
+- Eventos auto: creation, ai_qualification, status_change, assignment
+- Componente LeadTimeline visual com ícones coloridos por tipo de evento
+- Modal do Kanban com tabs Detalhes/Histórico Completo
+
+### Lead Scoring Preditivo com IA (Item 5)
+- Endpoint /api/ai/predict analisa leads qualificados com Claude Sonnet 4.6
+- IA retorna: predictions array (nome, probability, reason), insights estratégicos, recommendations
+- Fallback inteligente se Claude falhar (predictions baseadas em score)
+- Componente PredictiveLeads no Dashboard com barras de probabilidade, ranking, insights
+- Botão "Atualizar" para refresh manual
+
+### Notificações em Tempo Real (Item 6)
+- Nova collection `notifications` com user_id (ou null para global)
+- Endpoint /api/notifications com unread_count
+- Endpoint POST /api/notifications/mark-all-read
+- Notificações automáticas: new_lead (global), hot_lead, new_assignment
+- Componente NotificationBell na Topbar com:
+  - Polling a cada 10s
+  - Badge com contador de não lidas
+  - Dropdown com lista
+  - Mark all as read
+  - Toast via sonner para novas notificações
 
 ## Credenciais
 - Admin: admin@orquestrador.com / Admin@2026

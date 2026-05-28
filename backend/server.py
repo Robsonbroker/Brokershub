@@ -8,7 +8,7 @@ from fastapi import FastAPI, APIRouter, HTTPException, Request, Response, Depend
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
 from pydantic import BaseModel, Field, ConfigDict, EmailStr
-from typing import List, Optional, Dict, Any
+from typing import List, Optional, Dict, Any, Literal
 from datetime import datetime, timezone, timedelta
 from bson import ObjectId
 import os
@@ -811,15 +811,15 @@ async def mark_all_notifications_read(current_user: dict = Depends(get_current_u
 
 class FollowupGenerateRequest(BaseModel):
     lead_id: str
-    tone: Optional[str] = "profissional"  # profissional, amigavel, urgente
-    channel: Optional[str] = "whatsapp"  # whatsapp, email, sms
-    context: Optional[str] = None  # Custom context from broker
+    tone: Optional[Literal["profissional", "amigavel", "urgente"]] = "profissional"
+    channel: Optional[Literal["whatsapp", "email", "sms"]] = "whatsapp"
+    context: Optional[str] = None
 
 class FollowupSaveRequest(BaseModel):
     lead_id: str
     message: str
-    channel: str
-    status: Optional[str] = "approved"  # draft, approved, sent
+    channel: Literal["whatsapp", "email", "sms"]
+    status: Optional[Literal["draft", "approved", "sent"]] = "approved"
 
 @api_router.post("/ai/followup/generate")
 async def generate_followup(request: FollowupGenerateRequest, current_user: dict = Depends(get_current_user)):

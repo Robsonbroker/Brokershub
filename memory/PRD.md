@@ -114,3 +114,24 @@ Visual premium semelhante a Kommo CRM, Hubspot, Pipedrive, Monday, RD Station CR
 - Sistema de metas e gamificação para corretores
 - Multi-tenancy (várias construtoras)
 - API webhooks para integração com fontes externas de leads
+
+## Iteração 4 - Follow-up IA (28/02/2026)
+
+### Automação de Follow-up com IA
+- Endpoint POST /api/ai/followup/generate gera mensagem personalizada com Claude Sonnet 4.6
+- Parâmetros: tone (profissional/amigavel/urgente), channel (whatsapp/email/sms), context opcional
+- IA usa ai_data do lead (intenção, valor, prazo, região) para personalização rica
+- Endpoint POST /api/followups salva e dispara timeline event
+- Endpoint GET /api/leads/{id}/followups retorna histórico
+- Validação Pydantic com Literal types
+
+### UI Follow-up
+- Nova aba "Follow-up IA" no modal do Kanban (3 tabs total)
+- FollowupGenerator com: dropdowns tom/canal, campo de contexto custom, botão Gerar com IA
+- Mensagem gerada é editável antes do envio
+- Histórico de follow-ups com ícones por canal (WhatsApp/email/SMS)
+- Toast notifications via sonner
+
+### Testes Iteração 4
+- Backend: 32/32 pytest PASS
+- Frontend E2E: 100% (login -> kanban -> modal 3 tabs -> gerar IA -> editar -> enviar -> histórico)

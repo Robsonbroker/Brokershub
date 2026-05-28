@@ -1,0 +1,41 @@
+{
+  "summary": "ITERAÇÃO 3: Validadas 4 novas features (Score IA real parseado, Timeline de leads, Predição com Claude, Notificações com polling). Backend pytest 24/24 PASS (incluindo 10 novos testes). Frontend E2E confirma NotificationBell na topbar com 7 notificações, dropdown abre, mark-all-read funcional. PredictiveLeads card carrega Top 9 leads com probabilidades + insight estratégico da IA Claude (~18s). LeadTimeline mostra 3 eventos no modal do Kanban (creation, ai_qualification, etc). Eventos automáticos (creation, status_change, assignment) e notificações disparam corretamente.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "/api/ai/predict", "issue": "AI call leva ~18s para retornar (esperado para Claude Sonnet), o que cria UX de espera longa no Dashboard. Considerar cache de 5min em Redis ou async loading com skeleton."},
+      {"endpoint": "/api/notifications", "issue": "Polling de 10s por cliente sem WebSocket: cada usuário dispara 6 requisições/min. Para 50+ usuários simultâneos pode pressionar backend. Considerar SSE/WebSocket no futuro."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Dashboard", "issues": ["PredictiveLeads tem spinner de loading visível por ~18s sem skeleton/placeholder informativo - usuário pode pensar que travou. Sugestão: adicionar texto 'IA analisando leads...' no loading state."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/backend_test.py", "/app/test_reports/pytest/results.xml"],
+  "action_items": [
+    "(BAIXA) Adicionar texto informativo no loading do PredictiveLeads (ex: 'IA Claude analisando leads...').",
+    "(BAIXA) Considerar cache de 5min para /api/ai/predict (Claude leva ~18s e custo é alto).",
+    "(BAIXA) Server.py ainda com 990 linhas - dividir em routers (auth, leads, ai, dashboard, brokers, notifications, timeline)."
+  ],
+  "critical_code_review_comments": [
+    "Score IA agora é parseado corretamente de JSON estruturado do Claude (server.py linhas 396-417, com regex extract + json.loads + fallback try/except). Validado: ai_data dict retornado com score real, classification, intencao_compra, faixa_valor, etc.",
+    "Timeline endpoint combina creation virtual + events + conversations e ordena desc por timestamp (server.py 642-680). Funcional.",
+    "Notificações: globais (user_id=None para new_lead) e por usuário (hot_lead, new_assignment). Query usa $or {user_id: X, user_id: None}. Correto.",
+    "mark-all-read funcional - atualiza unread_count para 0 no GET subsequente.",
+    "PredictiveLeads tem fallback inteligente quando IA falha (linhas 755-772): retorna predictions baseadas em score, evitando UI quebrada.",
+    "Polling 10s no NotificationBell usa setInterval no useEffect com cleanup - sem memory leak. Toasts via sonner para novas notifs.",
+    "data-testid presentes: notification-bell-button, notification-dropdown, mark-all-read-button, notification-item-N, predictive-leads-card, refresh-predictions-button, prediction-item-N, lead-timeline, timeline-event-N. Excelente cobertura.",
+    "PERSISTENTE da iteração 1: server.py com 990 linhas (>700) - DRY/SRP violation. Recomendado split em routers."
+  ],
+  "updated_files": ["/app/backend/tests/backend_test.py"],
+  "success_rate": {"backend": "100% (24/24 pytest passed)", "frontend": "100% (4/4 fluxos críticos: Login, NotificationBell+mark-read, PredictiveLeads com 9 predictions + insight, Kanban Timeline com 3 events)"},
+  "test_credentials": "admin@orquestrador.com / Admin@2026 ; carlos.silva@orquestrador.com / corretor123",
+  "seed_data_creation": "Criados 4 TEST_ leads durante pytest (TEST_HotLead, TEST_TimelineLead, TEST_NotifLead, TEST_AssignLead) - permanecem no banco para regression. Total atual: 36 leads.",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "Iteração 3 100% PASS. Todas as 4 novas features validadas: (1) Score IA real (ai_data dict + score 0-100 parseado), (2) Timeline endpoint retorna eventos + conversas ordenados, (3) PredictiveLeads card no Dashboard mostra Top leads com prob/insight/recommendations (Claude leva ~18s), (4) NotificationBell com polling 10s, dropdown, mark-all-read e toast via sonner. Eventos automáticos disparam em create_lead, qualify, update status/assigned_to. Notificações globais (new_lead) e por usuário (hot_lead, new_assignment) funcionais. Backend test file /app/backend/tests/backend_test.py tem 24 tests cobrindo Auth, Leads, Dashboard, Brokers, AI Qualify+Predict, Timeline, Notifications, Assignment. Único débito técnico: server.py 990 linhas precisa modularização.",
+  "rca of the issue": "N/A - sem bugs nesta iteração. Único falso positivo no primeiro run do playwright foi devido a wait_for_timeout(2000) insuficiente para esperar resposta do Claude (~18s) - confirmado em segundo run com timeout maior que componente renderiza corretamente com 9 predictions e insight estratégico."
+}

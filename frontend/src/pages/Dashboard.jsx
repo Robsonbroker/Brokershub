@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import axios from 'axios';
 import Layout from '../components/Layout';
+import PredictiveLeads from '../components/PredictiveLeads';
 import {
   Users,
   UserPlus,
@@ -267,6 +268,9 @@ const Dashboard = () => {
             </ResponsiveContainer>
           </div>
         </div>
+
+        {/* AI Predictive Leads */}
+        <PredictiveLeads />
 
         {/* Broker Ranking */}
         {stats?.broker_ranking && stats.broker_ranking.length > 0 && (

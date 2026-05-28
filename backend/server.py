@@ -259,6 +259,29 @@ async def create_lead(lead: LeadCreate, current_user: dict = Depends(get_current
         "ai_summary": None
     }
     await db.leads.insert_one(lead_doc)
+    
+    # Log creation event
+    await db.events.insert_one({
+        "lead_id": lead_id,
+        "type": "creation",
+        "title": "Lead criado no sistema",
+        "description": f"Origem: {lead.source}",
+        "user_id": current_user.get("id") or current_user.get("_id"),
+        "user_name": current_user.get("name", "Sistema"),
+        "timestamp": datetime.now(timezone.utc)
+    })
+    
+    # Create global notification for new lead
+    await db.notifications.insert_one({
+        "user_id": None,  # Global notification
+        "type": "new_lead",
+        "title": "Novo Lead Recebido",
+        "message": f"{lead.name} - {lead.source}",
+        "lead_id": lead_id,
+        "read": False,
+        "timestamp": datetime.now(timezone.utc)
+    })
+    
     lead_doc.pop("_id", None)
     return lead_doc
 
@@ -269,7 +292,47 @@ async def update_lead(lead_id: str, update: LeadUpdate, current_user: dict = Dep
         raise HTTPException(status_code=404, detail="Lead não encontrado")
     
     update_data = {k: v for k, v in update.dict(exclude_unset=True).items() if v is not None}
+    
+    # Track events for changes
     if update_data:
+        # Status change event
+        if "status" in update_data and update_data["status"] != lead.get("status"):
+            await db.events.insert_one({
+                "lead_id": lead_id,
+                "type": "status_change",
+                "title": f"Status alterado para: {update_data['status']}",
+                "description": f"De: {lead.get('status', 'N/A')} → Para: {update_data['status']}",
+                "user_id": current_user.get("id") or current_user.get("_id"),
+                "user_name": current_user.get("name", "Sistema"),
+                "timestamp": datetime.now(timezone.utc)
+            })
+        
+        # Assignment change event
+        if "assigned_to" in update_data and update_data["assigned_to"] != lead.get("assigned_to"):
+            broker = await db.users.find_one({"_id": ObjectId(update_data["assigned_to"])}, {"name": 1}) if update_data["assigned_to"] else None
+            broker_name = broker["name"] if broker else "Ninguém"
+            await db.events.insert_one({
+                "lead_id": lead_id,
+                "type": "assignment",
+                "title": f"Lead atribuído a {broker_name}",
+                "description": f"Responsável: {broker_name}",
+                "user_id": current_user.get("id") or current_user.get("_id"),
+                "user_name": current_user.get("name", "Sistema"),
+                "timestamp": datetime.now(timezone.utc)
+            })
+            
+            # Notify assigned broker
+            if update_data["assigned_to"]:
+                await db.notifications.insert_one({
+                    "user_id": update_data["assigned_to"],
+                    "type": "new_assignment",
+                    "title": "Novo Lead Atribuído",
+                    "message": f"Você recebeu o lead {lead['name']}",
+                    "lead_id": lead_id,
+                    "read": False,
+                    "timestamp": datetime.now(timezone.utc)
+                })
+        
         await db.leads.update_one({"id": lead_id}, {"$set": update_data})
     
     updated_lead = await db.leads.find_one({"id": lead_id}, {"_id": 0})
@@ -288,19 +351,24 @@ async def qualify_lead(request: QualifyRequest, current_user: dict = Depends(get
         api_key=os.environ['EMERGENT_LLM_KEY'],
         session_id=f"lead_{request.lead_id}",
         system_message="""Você é um assistente de IA especializado em qualificação de leads imobiliários no Brasil.
-Seu objetivo é identificar:
-1. Intenção de compra (genuína ou apenas pesquisando)
-2. Faixa de valor de interesse
-3. Prazo para compra (urgente, médio prazo, longo prazo)
-4. Região de interesse
-5. Forma de pagamento preferida (financiamento, à vista, FGTS)
+Seu objetivo é analisar o lead e retornar uma análise estruturada em JSON.
 
-Classifique o lead em:
-- QUENTE: Alta intenção, orçamento definido, prazo curto
-- MORNO: Interesse real, mas ainda analisando opções
-- FRIO: Apenas pesquisando, sem urgência
+Critérios de classificação:
+- QUENTE: Alta intenção de compra, orçamento definido, prazo curto (até 3 meses)
+- MORNO: Interesse real, ainda analisando opções, prazo médio (3-12 meses)
+- FRIO: Apenas pesquisando, sem urgência, prazo longo ou indefinido
 
-Forneça um score de 0 a 100 e um resumo conciso da qualificação."""
+IMPORTANTE: Responda APENAS com um JSON válido (sem markdown), no formato exato:
+{
+  "score": <número de 0 a 100>,
+  "classification": "<QUENTE|MORNO|FRIO>",
+  "intencao_compra": "<descrição>",
+  "faixa_valor": "<faixa estimada>",
+  "prazo_compra": "<urgente|medio|longo>",
+  "regiao_interesse": "<região>",
+  "forma_pagamento": "<financiamento|vista|fgts|nao_identificado>",
+  "resumo": "<resumo de 2-3 linhas>"
+}"""
     ).with_model("anthropic", "claude-sonnet-4-6")
     
     # Get conversation history
@@ -322,20 +390,31 @@ Empreendimento de interesse: {lead.get('enterprise', 'Não especificado')}
         context += f"\n\nNova mensagem do lead: {request.message}"
     
     # Get AI response
-    user_message = UserMessage(text=f"{context}\n\nAnalise este lead e forneça: classificação (QUENTE/MORNO/FRIO), score (0-100), e resumo da qualificação.")
+    user_message = UserMessage(text=f"{context}\n\nAnalise este lead e retorne o JSON estruturado conforme especificado.")
     ai_response = await chat.send_message(user_message)
     
-    # Parse AI response and extract classification and score
+    # Parse JSON response from AI
+    import json as json_module
+    import re
+    
     classification = "morno"
     score = 50
+    ai_data = {}
+    summary_text = ai_response
     
-    response_lower = ai_response.lower()
-    if "quente" in response_lower:
-        classification = "quente"
-        score = 80
-    elif "frio" in response_lower:
-        classification = "frio"
-        score = 30
+    try:
+        # Try to extract JSON from response (in case it has markdown code blocks)
+        json_match = re.search(r'\{[\s\S]*\}', ai_response)
+        if json_match:
+            ai_data = json_module.loads(json_match.group(0))
+            score = int(ai_data.get('score', 50))
+            classification = ai_data.get('classification', 'MORNO').lower()
+            summary_text = ai_data.get('resumo', ai_response)
+            # Ensure valid classification
+            if classification not in ['quente', 'morno', 'frio']:
+                classification = 'morno'
+    except Exception as e:
+        logger.warning(f"Failed to parse AI JSON response: {e}")
     
     # Update lead
     await db.leads.update_one(
@@ -345,7 +424,8 @@ Empreendimento de interesse: {lead.get('enterprise', 'Não especificado')}
                 "status": "qualificado",
                 "classification": classification,
                 "score": score,
-                "ai_summary": ai_response,
+                "ai_summary": summary_text,
+                "ai_data": ai_data,
                 "last_interaction": datetime.now(timezone.utc)
             }
         }
@@ -363,14 +443,39 @@ Empreendimento de interesse: {lead.get('enterprise', 'Não especificado')}
     await db.conversations.insert_one({
         "lead_id": request.lead_id,
         "role": "ai",
-        "message": ai_response,
+        "message": summary_text,
         "timestamp": datetime.now(timezone.utc)
     })
+    
+    # Log event for timeline
+    await db.events.insert_one({
+        "lead_id": request.lead_id,
+        "type": "ai_qualification",
+        "title": f"IA qualificou lead como {classification.upper()}",
+        "description": f"Score: {score}/100",
+        "metadata": ai_data,
+        "user_id": current_user.get("id") or current_user.get("_id"),
+        "user_name": current_user.get("name", "Sistema"),
+        "timestamp": datetime.now(timezone.utc)
+    })
+    
+    # Create notification for hot leads
+    if classification == "quente":
+        await db.notifications.insert_one({
+            "user_id": lead.get("assigned_to"),
+            "type": "hot_lead",
+            "title": "Lead Quente Detectado!",
+            "message": f"{lead['name']} foi classificado como QUENTE (Score: {score})",
+            "lead_id": request.lead_id,
+            "read": False,
+            "timestamp": datetime.now(timezone.utc)
+        })
     
     return {
         "classification": classification,
         "score": score,
-        "summary": ai_response
+        "summary": summary_text,
+        "ai_data": ai_data
     }
 
 @api_router.post("/ai/chat")
@@ -520,6 +625,188 @@ async def assign_lead(lead_id: str, current_user: dict = Depends(get_current_use
     
     return {"assigned_to": selected_broker}
 
+# ===== TIMELINE ENDPOINTS =====
+
+@api_router.get("/leads/{lead_id}/timeline")
+async def get_lead_timeline(lead_id: str, current_user: dict = Depends(get_current_user)):
+    lead = await db.leads.find_one({"id": lead_id})
+    if not lead:
+        raise HTTPException(status_code=404, detail="Lead não encontrado")
+    
+    # Get all events
+    events = await db.events.find({"lead_id": lead_id}, {"_id": 0}).sort("timestamp", -1).to_list(200)
+    
+    # Get conversations
+    conversations = await db.conversations.find({"lead_id": lead_id}, {"_id": 0}).sort("timestamp", -1).to_list(200)
+    
+    # Combine into a single timeline
+    timeline = []
+    
+    # Add creation event
+    timeline.append({
+        "type": "creation",
+        "title": "Lead criado",
+        "description": f"Origem: {lead.get('source', 'N/A')}",
+        "icon": "user-plus",
+        "timestamp": lead.get("created_at"),
+    })
+    
+    # Add events
+    for event in events:
+        timeline.append({
+            "type": event.get("type"),
+            "title": event.get("title"),
+            "description": event.get("description"),
+            "metadata": event.get("metadata"),
+            "user_name": event.get("user_name"),
+            "icon": "activity",
+            "timestamp": event.get("timestamp"),
+        })
+    
+    # Add conversations
+    for conv in conversations:
+        timeline.append({
+            "type": "conversation",
+            "title": f"Mensagem ({'IA' if conv['role'] == 'ai' else 'Lead'})",
+            "description": conv.get("message", "")[:200] + ("..." if len(conv.get("message", "")) > 200 else ""),
+            "role": conv.get("role"),
+            "icon": "message",
+            "timestamp": conv.get("timestamp"),
+        })
+    
+    # Sort by timestamp descending
+    timeline.sort(key=lambda x: x.get("timestamp") or datetime.min.replace(tzinfo=timezone.utc), reverse=True)
+    
+    return {"lead": {"id": lead["id"], "name": lead["name"], "phone": lead["phone"]}, "timeline": timeline}
+
+
+# ===== AI PREDICTION ENDPOINT =====
+
+@api_router.get("/ai/predict")
+async def predict_lead_conversions(current_user: dict = Depends(get_current_user)):
+    """Analisa leads e prevê probabilidade de conversão usando IA"""
+    
+    query = {}
+    if current_user["role"] == "corretor":
+        query["assigned_to"] = current_user["id"]
+    
+    # Get leads with scores (qualified ones)
+    leads = await db.leads.find(
+        {**query, "classification": {"$in": ["quente", "morno"]}, "score": {"$ne": None}},
+        {"_id": 0}
+    ).sort("score", -1).limit(10).to_list(10)
+    
+    if not leads:
+        return {"predictions": [], "insights": "Nenhum lead qualificado disponível para análise preditiva."}
+    
+    # Build summary for AI
+    leads_summary = "\n".join([
+        f"- {l['name']}: classificação={l.get('classification', 'N/A')}, score={l.get('score', 0)}, origem={l.get('source', 'N/A')}, empreendimento={l.get('enterprise', 'N/A')}"
+        for l in leads
+    ])
+    
+    chat = LlmChat(
+        api_key=os.environ['EMERGENT_LLM_KEY'],
+        session_id=f"predict_{current_user.get('id', 'admin')}",
+        system_message="""Você é um analista de dados especializado em previsão de conversão de leads imobiliários no Brasil.
+Sua função é analisar leads qualificados e prever a probabilidade de fechamento de venda.
+
+Responda APENAS em JSON válido (sem markdown), no formato:
+{
+  "predictions": [
+    {"name": "<nome>", "probability": <0-100>, "reason": "<razão curta>"}
+  ],
+  "insights": "<insight estratégico de 2-3 linhas para o time comercial>",
+  "recommendations": ["<recomendação 1>", "<recomendação 2>"]
+}"""
+    ).with_model("anthropic", "claude-sonnet-4-6")
+    
+    user_message = UserMessage(text=f"""Analise os seguintes leads qualificados e preveja a probabilidade de conversão de cada um:
+
+{leads_summary}
+
+Retorne o JSON estruturado com as predições, insight estratégico e recomendações para o time comercial.""")
+    
+    try:
+        ai_response = await chat.send_message(user_message)
+        
+        import json as json_module
+        import re
+        
+        json_match = re.search(r'\{[\s\S]*\}', ai_response)
+        if json_match:
+            ai_data = json_module.loads(json_match.group(0))
+            
+            # Enrich predictions with lead data
+            predictions = ai_data.get("predictions", [])
+            for pred in predictions:
+                lead = next((l for l in leads if l["name"] == pred.get("name")), None)
+                if lead:
+                    pred["lead_id"] = lead["id"]
+                    pred["phone"] = lead.get("phone")
+                    pred["score"] = lead.get("score")
+                    pred["classification"] = lead.get("classification")
+                    pred["enterprise"] = lead.get("enterprise")
+            
+            return ai_data
+    except Exception as e:
+        logger.error(f"Error in AI prediction: {e}")
+    
+    # Fallback: return basic predictions based on score
+    return {
+        "predictions": [
+            {
+                "name": l["name"],
+                "lead_id": l["id"],
+                "probability": l.get("score", 0),
+                "reason": f"Score baseado em classificação {l.get('classification', 'N/A')}",
+                "phone": l.get("phone"),
+                "score": l.get("score"),
+                "classification": l.get("classification"),
+                "enterprise": l.get("enterprise"),
+            }
+            for l in leads[:5]
+        ],
+        "insights": "Análise baseada em scoring básico. Leads com score >70 têm alta probabilidade de conversão.",
+        "recommendations": ["Priorize contato com leads quentes", "Acompanhe leads mornos com follow-ups regulares"]
+    }
+
+
+# ===== NOTIFICATIONS ENDPOINTS =====
+
+@api_router.get("/notifications")
+async def get_notifications(current_user: dict = Depends(get_current_user)):
+    """Retorna notificações do usuário"""
+    user_id = current_user.get("id") or current_user.get("_id")
+    
+    # Get notifications for the user OR global (user_id=None)
+    notifications = await db.notifications.find(
+        {"$or": [{"user_id": user_id}, {"user_id": None}]},
+        {"_id": 0}
+    ).sort("timestamp", -1).limit(50).to_list(50)
+    
+    # Convert _id to id if present
+    for notif in notifications:
+        if "id" not in notif:
+            notif["id"] = str(notif.get("_id", ""))
+    
+    unread_count = sum(1 for n in notifications if not n.get("read", False))
+    
+    return {"notifications": notifications, "unread_count": unread_count}
+
+
+@api_router.post("/notifications/mark-all-read")
+async def mark_all_notifications_read(current_user: dict = Depends(get_current_user)):
+    """Marca todas as notificações como lidas"""
+    user_id = current_user.get("id") or current_user.get("_id")
+    
+    await db.notifications.update_many(
+        {"$or": [{"user_id": user_id}, {"user_id": None}], "read": False},
+        {"$set": {"read": True}}
+    )
+    
+    return {"success": True}
+
 # ===== STARTUP EVENTS =====
 
 @app.on_event("startup")
@@ -529,6 +816,10 @@ async def startup_event():
     await db.leads.create_index("id", unique=True)
     await db.leads.create_index("assigned_to")
     await db.conversations.create_index("lead_id")
+    await db.events.create_index("lead_id")
+    await db.events.create_index("timestamp")
+    await db.notifications.create_index("user_id")
+    await db.notifications.create_index("timestamp")
     
     # Seed admin
     admin_email = os.environ.get("ADMIN_EMAIL", "admin@orquestrador.com")

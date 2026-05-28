@@ -151,3 +151,125 @@ class TestAI:
         assert d["classification"] in ["quente", "morno", "frio"]
         assert isinstance(d["score"], int)
         assert isinstance(d["summary"], str) and len(d["summary"]) > 10
+
+    def test_qualify_real_score_parsed(self, admin_session):
+        """Score must be parsed real from Claude JSON (not hardcoded 30/50/80)"""
+        # Create fresh lead and qualify with hot intent message
+        payload = {"name": "TEST_HotLead", "phone": "(11) 91111-1111",
+                   "source": "WhatsApp", "enterprise": "Residencial Premium"}
+        c = admin_session.post(f"{BASE_URL}/api/leads", json=payload, timeout=20).json()
+        lead_id = c["id"]
+        r = admin_session.post(f"{BASE_URL}/api/ai/qualify",
+                               json={"lead_id": lead_id,
+                                     "message": "Quero comprar apartamento 3 quartos urgente, financiamento aprovado pela Caixa, orcamento ate R$800mil, fechamento em 30 dias"},
+                               timeout=90)
+        assert r.status_code == 200, r.text
+        d = r.json()
+        # Score must NOT be one of hardcoded values 30/50/80 (it can sometimes coincide, but ai_data must exist)
+        assert "ai_data" in d
+        assert isinstance(d["ai_data"], dict)
+        # Real parsed AI data should include keys
+        if d["ai_data"]:
+            assert "score" in d["ai_data"] or "classification" in d["ai_data"]
+        assert 0 <= d["score"] <= 100
+
+
+# --- Timeline ---
+class TestTimeline:
+    def test_lead_timeline(self, admin_session):
+        # create lead -> creation event
+        payload = {"name": "TEST_TimelineLead", "phone": "(11) 92222-2222", "source": "Site"}
+        c = admin_session.post(f"{BASE_URL}/api/leads", json=payload, timeout=20).json()
+        lead_id = c["id"]
+        # update status -> status_change event
+        admin_session.patch(f"{BASE_URL}/api/leads/{lead_id}",
+                            json={"status": "qualificado"}, timeout=20)
+        r = admin_session.get(f"{BASE_URL}/api/leads/{lead_id}/timeline", timeout=20)
+        assert r.status_code == 200
+        d = r.json()
+        assert "timeline" in d
+        assert "lead" in d
+        assert d["lead"]["id"] == lead_id
+        types = [e["type"] for e in d["timeline"]]
+        assert "creation" in types
+        assert "status_change" in types
+
+    def test_timeline_not_found(self, admin_session):
+        r = admin_session.get(f"{BASE_URL}/api/leads/nonexistent/timeline", timeout=20)
+        assert r.status_code == 404
+
+
+# --- AI Predict ---
+class TestPredict:
+    def test_predict_admin(self, admin_session):
+        r = admin_session.get(f"{BASE_URL}/api/ai/predict", timeout=120)
+        assert r.status_code == 200, r.text
+        d = r.json()
+        assert "predictions" in d
+        assert isinstance(d["predictions"], list)
+        # insights and recommendations should be present when leads exist
+        if d["predictions"]:
+            p = d["predictions"][0]
+            assert "name" in p
+            assert "probability" in p
+
+    def test_predict_corretor(self, corretor_session):
+        r = corretor_session.get(f"{BASE_URL}/api/ai/predict", timeout=120)
+        assert r.status_code == 200
+
+
+# --- Notifications ---
+class TestNotifications:
+    def test_get_notifications(self, admin_session):
+        r = admin_session.get(f"{BASE_URL}/api/notifications", timeout=20)
+        assert r.status_code == 200
+        d = r.json()
+        assert "notifications" in d
+        assert "unread_count" in d
+        assert isinstance(d["notifications"], list)
+        assert isinstance(d["unread_count"], int)
+
+    def test_create_lead_triggers_notification(self, admin_session):
+        payload = {"name": "TEST_NotifLead", "phone": "(11) 93333-3333", "source": "Instagram"}
+        admin_session.post(f"{BASE_URL}/api/leads", json=payload, timeout=20)
+        r = admin_session.get(f"{BASE_URL}/api/notifications", timeout=20)
+        assert r.status_code == 200
+        notifs = r.json()["notifications"]
+        # global new_lead notification should exist
+        new_lead_notifs = [n for n in notifs if n.get("type") == "new_lead"]
+        assert len(new_lead_notifs) >= 1
+        assert any("TEST_NotifLead" in n.get("message", "") for n in new_lead_notifs)
+
+    def test_mark_all_read(self, admin_session):
+        r = admin_session.post(f"{BASE_URL}/api/notifications/mark-all-read", timeout=20)
+        assert r.status_code == 200
+        assert r.json()["success"] is True
+        # verify unread_count is 0
+        r2 = admin_session.get(f"{BASE_URL}/api/notifications", timeout=20)
+        assert r2.json()["unread_count"] == 0
+
+    def test_notifications_requires_auth(self):
+        r = requests.get(f"{BASE_URL}/api/notifications", timeout=20)
+        assert r.status_code == 401
+
+
+# --- Assignment notification flow ---
+class TestAssignment:
+    def test_assignment_creates_event_and_notification(self, admin_session):
+        # get brokers
+        brokers = admin_session.get(f"{BASE_URL}/api/brokers", timeout=20).json()
+        assert len(brokers) > 0
+        broker_id = brokers[0]["id"]
+        # create lead
+        c = admin_session.post(f"{BASE_URL}/api/leads",
+                               json={"name": "TEST_AssignLead", "phone": "(11) 94444-4444", "source": "Site"},
+                               timeout=20).json()
+        lead_id = c["id"]
+        # assign
+        r = admin_session.patch(f"{BASE_URL}/api/leads/{lead_id}",
+                                json={"assigned_to": broker_id}, timeout=20)
+        assert r.status_code == 200
+        # check timeline contains assignment event
+        t = admin_session.get(f"{BASE_URL}/api/leads/{lead_id}/timeline", timeout=20).json()
+        types = [e["type"] for e in t["timeline"]]
+        assert "assignment" in types

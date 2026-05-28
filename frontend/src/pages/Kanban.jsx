@@ -1,15 +1,14 @@
 import React, { useState, useEffect } from 'react';
 import axios from 'axios';
 import Layout from '../components/Layout';
+import LeadTimeline from '../components/LeadTimeline';
 import {
   Phone,
   EnvelopeSimple,
   MapPin,
-  Star,
   Clock,
   User,
   MagnifyingGlass,
-  Funnel,
 } from '@phosphor-icons/react';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
@@ -109,7 +108,7 @@ const KanbanColumn = ({ title, status, leads, color, onLeadClick }) => {
 
   return (
     <div className="flex-shrink-0 w-80" data-testid={`kanban-column-${status}`}>
-      <div className={`bg-white rounded-lg border border-slate-200 h-full flex flex-col`}>
+      <div className="bg-white rounded-lg border border-slate-200 h-full flex flex-col">
         <div className={`p-4 border-b border-slate-200 bg-${color}-50`}>
           <div className="flex items-center justify-between">
             <h3 className="font-semibold text-slate-900 text-sm">{title}</h3>
@@ -131,7 +130,8 @@ const KanbanColumn = ({ title, status, leads, color, onLeadClick }) => {
   );
 };
 
-const LeadDetailModal = ({ lead, onClose, onUpdate }) => {
+const LeadDetailModal = ({ lead, onClose }) => {
+  const [activeTab, setActiveTab] = useState('details');
   if (!lead) return null;
 
   return (
@@ -140,7 +140,7 @@ const LeadDetailModal = ({ lead, onClose, onUpdate }) => {
       onClick={onClose}
     >
       <div
-        className="bg-white rounded-xl max-w-2xl w-full max-h-[90vh] overflow-y-auto"
+        className="bg-white rounded-xl max-w-3xl w-full max-h-[90vh] overflow-hidden flex flex-col"
         onClick={(e) => e.stopPropagation()}
         data-testid="lead-detail-modal"
       >
@@ -155,95 +155,145 @@ const LeadDetailModal = ({ lead, onClose, onUpdate }) => {
               className="text-slate-400 hover:text-slate-600"
               data-testid="close-modal-button"
             >
-              <svg
-                className="w-6 h-6"
-                fill="none"
-                stroke="currentColor"
-                viewBox="0 0 24 24"
-              >
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  strokeWidth={2}
-                  d="M6 18L18 6M6 6l12 12"
-                />
+              <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
               </svg>
+            </button>
+          </div>
+
+          <div className="mt-5 flex gap-1 border-b border-slate-200 -mb-6">
+            <button
+              onClick={() => setActiveTab('details')}
+              className={`px-4 py-2 text-sm font-medium transition-colors border-b-2 ${
+                activeTab === 'details'
+                  ? 'border-blue-600 text-blue-600'
+                  : 'border-transparent text-slate-500 hover:text-slate-700'
+              }`}
+              data-testid="tab-details"
+            >
+              Detalhes
+            </button>
+            <button
+              onClick={() => setActiveTab('timeline')}
+              className={`px-4 py-2 text-sm font-medium transition-colors border-b-2 ${
+                activeTab === 'timeline'
+                  ? 'border-blue-600 text-blue-600'
+                  : 'border-transparent text-slate-500 hover:text-slate-700'
+              }`}
+              data-testid="tab-timeline"
+            >
+              Histórico Completo
             </button>
           </div>
         </div>
 
-        <div className="p-6 space-y-4">
-          <div className="grid grid-cols-2 gap-4">
-            <div>
-              <label className="text-sm font-medium text-slate-700">Telefone</label>
-              <p className="text-slate-900 mt-1">{lead.phone}</p>
-            </div>
-            <div>
-              <label className="text-sm font-medium text-slate-700">Email</label>
-              <p className="text-slate-900 mt-1">{lead.email || 'Não informado'}</p>
-            </div>
-            <div>
-              <label className="text-sm font-medium text-slate-700">Origem</label>
-              <p className="text-slate-900 mt-1">{lead.source}</p>
-            </div>
-            <div>
-              <label className="text-sm font-medium text-slate-700">Status</label>
-              <p className="text-slate-900 mt-1 capitalize">{lead.status.replace('_', ' ')}</p>
-            </div>
-          </div>
-
-          {lead.score && (
-            <div>
-              <label className="text-sm font-medium text-slate-700">Score IA</label>
-              <div className="mt-2">
-                <div className="flex items-center gap-3">
-                  <div className="flex-1 bg-slate-200 rounded-full h-3">
-                    <div
-                      className={`h-3 rounded-full ${
-                        lead.score >= 70
-                          ? 'bg-emerald-500'
-                          : lead.score >= 40
-                          ? 'bg-orange-500'
-                          : 'bg-slate-400'
-                      }`}
-                      style={{ width: `${lead.score}%` }}
-                    ></div>
-                  </div>
-                  <span className="font-bold text-slate-900">{lead.score}</span>
+        <div className="p-6 overflow-y-auto flex-1">
+          {activeTab === 'details' && (
+            <div className="space-y-4">
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <label className="text-sm font-medium text-slate-700">Telefone</label>
+                  <p className="text-slate-900 mt-1">{lead.phone}</p>
+                </div>
+                <div>
+                  <label className="text-sm font-medium text-slate-700">Email</label>
+                  <p className="text-slate-900 mt-1">{lead.email || 'Não informado'}</p>
+                </div>
+                <div>
+                  <label className="text-sm font-medium text-slate-700">Origem</label>
+                  <p className="text-slate-900 mt-1">{lead.source}</p>
+                </div>
+                <div>
+                  <label className="text-sm font-medium text-slate-700">Status</label>
+                  <p className="text-slate-900 mt-1 capitalize">{lead.status.replace('_', ' ')}</p>
                 </div>
               </div>
+
+              {lead.score && (
+                <div>
+                  <label className="text-sm font-medium text-slate-700">Score IA</label>
+                  <div className="mt-2">
+                    <div className="flex items-center gap-3">
+                      <div className="flex-1 bg-slate-200 rounded-full h-3">
+                        <div
+                          className={`h-3 rounded-full ${
+                            lead.score >= 70
+                              ? 'bg-emerald-500'
+                              : lead.score >= 40
+                              ? 'bg-orange-500'
+                              : 'bg-slate-400'
+                          }`}
+                          style={{ width: `${lead.score}%` }}
+                        ></div>
+                      </div>
+                      <span className="font-bold text-slate-900">{lead.score}</span>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {lead.classification && (
+                <div>
+                  <label className="text-sm font-medium text-slate-700">Classificação</label>
+                  <p className="text-slate-900 mt-1 capitalize">{lead.classification}</p>
+                </div>
+              )}
+
+              {lead.assigned_to_name && (
+                <div>
+                  <label className="text-sm font-medium text-slate-700">Responsável</label>
+                  <p className="text-slate-900 mt-1">{lead.assigned_to_name}</p>
+                </div>
+              )}
+
+              {lead.ai_summary && (
+                <div>
+                  <label className="text-sm font-medium text-slate-700">Resumo IA</label>
+                  <p className="text-slate-600 mt-2 text-sm leading-relaxed">{lead.ai_summary}</p>
+                </div>
+              )}
+
+              {lead.ai_data && Object.keys(lead.ai_data).length > 0 && (
+                <div className="grid grid-cols-2 gap-3 p-4 bg-purple-50 rounded-lg border border-purple-200">
+                  {lead.ai_data.intencao_compra && (
+                    <div>
+                      <p className="text-xs font-medium text-purple-900">Intenção de Compra</p>
+                      <p className="text-sm text-slate-700 mt-1">{lead.ai_data.intencao_compra}</p>
+                    </div>
+                  )}
+                  {lead.ai_data.faixa_valor && (
+                    <div>
+                      <p className="text-xs font-medium text-purple-900">Faixa de Valor</p>
+                      <p className="text-sm text-slate-700 mt-1">{lead.ai_data.faixa_valor}</p>
+                    </div>
+                  )}
+                  {lead.ai_data.prazo_compra && (
+                    <div>
+                      <p className="text-xs font-medium text-purple-900">Prazo</p>
+                      <p className="text-sm text-slate-700 mt-1 capitalize">{lead.ai_data.prazo_compra}</p>
+                    </div>
+                  )}
+                  {lead.ai_data.regiao_interesse && (
+                    <div>
+                      <p className="text-xs font-medium text-purple-900">Região</p>
+                      <p className="text-sm text-slate-700 mt-1">{lead.ai_data.regiao_interesse}</p>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {lead.created_at && (
+                <div>
+                  <label className="text-sm font-medium text-slate-700">Criado em</label>
+                  <p className="text-slate-900 mt-1">
+                    {new Date(lead.created_at).toLocaleString('pt-BR')}
+                  </p>
+                </div>
+              )}
             </div>
           )}
 
-          {lead.classification && (
-            <div>
-              <label className="text-sm font-medium text-slate-700">Classificação</label>
-              <p className="text-slate-900 mt-1 capitalize">{lead.classification}</p>
-            </div>
-          )}
-
-          {lead.assigned_to_name && (
-            <div>
-              <label className="text-sm font-medium text-slate-700">Responsável</label>
-              <p className="text-slate-900 mt-1">{lead.assigned_to_name}</p>
-            </div>
-          )}
-
-          {lead.ai_summary && (
-            <div>
-              <label className="text-sm font-medium text-slate-700">Resumo IA</label>
-              <p className="text-slate-600 mt-2 text-sm leading-relaxed">{lead.ai_summary}</p>
-            </div>
-          )}
-
-          {lead.created_at && (
-            <div>
-              <label className="text-sm font-medium text-slate-700">Criado em</label>
-              <p className="text-slate-900 mt-1">
-                {new Date(lead.created_at).toLocaleString('pt-BR')}
-              </p>
-            </div>
-          )}
+          {activeTab === 'timeline' && <LeadTimeline leadId={lead.id} />}
         </div>
       </div>
     </div>
@@ -262,9 +312,7 @@ const Kanban = () => {
 
   const fetchLeads = async () => {
     try {
-      const { data } = await axios.get(`${API}/leads`, {
-        withCredentials: true,
-      });
+      const { data } = await axios.get(`${API}/leads`, { withCredentials: true });
       setLeads(data);
     } catch (error) {
       console.error('Error fetching leads:', error);
@@ -306,7 +354,6 @@ const Kanban = () => {
   return (
     <Layout>
       <div className="space-y-6">
-        {/* Header */}
         <div className="flex items-center justify-between">
           <div>
             <h1 className="text-3xl font-bold text-slate-900" data-testid="kanban-title">
@@ -316,10 +363,7 @@ const Kanban = () => {
           </div>
           <div className="flex items-center gap-3">
             <div className="relative">
-              <MagnifyingGlass
-                size={20}
-                className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
-              />
+              <MagnifyingGlass size={20} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
               <input
                 type="text"
                 placeholder="Buscar leads..."
@@ -332,7 +376,6 @@ const Kanban = () => {
           </div>
         </div>
 
-        {/* Kanban Board */}
         <div className="overflow-x-auto pb-4">
           <div className="flex gap-4" style={{ minWidth: 'max-content' }}>
             {columns.map((column) => (
@@ -349,14 +392,7 @@ const Kanban = () => {
         </div>
       </div>
 
-      {/* Lead Detail Modal */}
-      {selectedLead && (
-        <LeadDetailModal
-          lead={selectedLead}
-          onClose={() => setSelectedLead(null)}
-          onUpdate={fetchLeads}
-        />
-      )}
+      {selectedLead && <LeadDetailModal lead={selectedLead} onClose={() => setSelectedLead(null)} />}
     </Layout>
   );
 };

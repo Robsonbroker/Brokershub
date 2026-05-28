@@ -3,6 +3,8 @@ import axios from 'axios';
 import Layout from '../components/Layout';
 import LeadTimeline from '../components/LeadTimeline';
 import FollowupGenerator from '../components/FollowupGenerator';
+import NurtureSequence from '../components/NurtureSequence';
+import { useAuth } from '../contexts/AuthContext';
 import {
   Phone,
   EnvelopeSimple,
@@ -133,6 +135,8 @@ const KanbanColumn = ({ title, status, leads, color, onLeadClick }) => {
 
 const LeadDetailModal = ({ lead, onClose }) => {
   const [activeTab, setActiveTab] = useState('details');
+  const { user } = useAuth();
+  const isAdmin = user?.role === 'admin' || user?.role === 'diretoria';
   if (!lead) return null;
 
   return (
@@ -195,6 +199,17 @@ const LeadDetailModal = ({ lead, onClose }) => {
               data-testid="tab-followup"
             >
               ✨ Follow-up IA
+            </button>
+            <button
+              onClick={() => setActiveTab('nurture')}
+              className={`px-4 py-2 text-sm font-medium transition-colors border-b-2 ${
+                activeTab === 'nurture'
+                  ? 'border-emerald-600 text-emerald-600'
+                  : 'border-transparent text-slate-500 hover:text-slate-700'
+              }`}
+              data-testid="tab-nurture"
+            >
+              🌱 Nutrição
             </button>
           </div>
         </div>
@@ -307,6 +322,7 @@ const LeadDetailModal = ({ lead, onClose }) => {
 
           {activeTab === 'timeline' && <LeadTimeline leadId={lead.id} />}
           {activeTab === 'followup' && <FollowupGenerator leadId={lead.id} leadName={lead.name} />}
+          {activeTab === 'nurture' && <NurtureSequence leadId={lead.id} leadName={lead.name} isAdmin={isAdmin} />}
         </div>
       </div>
     </div>

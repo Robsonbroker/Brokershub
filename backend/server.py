@@ -957,6 +957,318 @@ async def get_lead_followups(lead_id: str, current_user: dict = Depends(get_curr
     followups = await db.followups.find({"lead_id": lead_id}, {"_id": 0}).sort("created_at", -1).to_list(100)
     return {"followups": followups}
 
+# ===== NURTURE SEQUENCES ENDPOINTS =====
+
+NURTURE_TOUCHPOINTS = [
+    {"day": 1, "label": "D+1", "tone": "amigavel", "purpose": "Primeiro contato após qualificação - se apresentar e oferecer ajuda"},
+    {"day": 3, "label": "D+3", "tone": "amigavel", "purpose": "Reforço com diferencial do empreendimento e gatilho de interesse"},
+    {"day": 7, "label": "D+7", "tone": "profissional", "purpose": "Compartilhar prova social ou nova informação relevante"},
+    {"day": 15, "label": "D+15", "tone": "profissional", "purpose": "Reengajamento com proposta de valor concreta e chamada para visita"},
+    {"day": 30, "label": "D+30", "tone": "urgente", "purpose": "Última cadência com senso de urgência e oferta limitada"},
+]
+
+class StartNurtureRequest(BaseModel):
+    lead_id: str
+    channel: Literal["whatsapp", "email", "sms"] = "whatsapp"
+    demo_mode: Optional[bool] = False  # Se True, intervalos em minutos ao invés de dias
+
+async def generate_nurture_message(lead: dict, touchpoint: dict, channel: str) -> str:
+    """Gera mensagem para um touchpoint específico da sequência"""
+    ai_data = lead.get("ai_data", {}) or {}
+    
+    lead_context = f"""Lead: {lead['name']}
+Empreendimento: {lead.get('enterprise', 'Não especificado')}
+Classificação: {lead.get('classification', 'N/A')}
+Score: {lead.get('score', 'N/A')}
+"""
+    if ai_data:
+        lead_context += f"""Intenção: {ai_data.get('intencao_compra', 'N/A')}
+Faixa valor: {ai_data.get('faixa_valor', 'N/A')}
+Prazo: {ai_data.get('prazo_compra', 'N/A')}
+Região: {ai_data.get('regiao_interesse', 'N/A')}
+"""
+    
+    channel_format = {
+        "whatsapp": "mensagem de WhatsApp curta (3-4 linhas, com emojis pontuais)",
+        "email": "email completo (saudação, corpo, assinatura)",
+        "sms": "SMS muito curto (até 160 caracteres, sem emojis)"
+    }
+    
+    chat = LlmChat(
+        api_key=os.environ['EMERGENT_LLM_KEY'],
+        session_id=f"nurture_{lead['id']}_{touchpoint['day']}",
+        system_message=f"""Você é um especialista em nutrição de leads imobiliários no Brasil.
+Está gerando a mensagem do touchpoint {touchpoint['label']} de uma sequência automática.
+
+Tom: {touchpoint['tone']}
+Formato: {channel_format[channel]}
+Propósito deste touchpoint: {touchpoint['purpose']}
+
+Regras:
+- Personalize com base no lead (nunca seja genérico)
+- Cite o empreendimento e prazo identificado quando relevante
+- Não invente preços específicos
+- Termine com CTA claro e adequado ao touchpoint
+- IMPORTANTE: Responda APENAS o texto da mensagem, sem aspas, sem markdown."""
+    ).with_model("anthropic", "claude-sonnet-4-6")
+    
+    response = await chat.send_message(UserMessage(text=f"{lead_context}\n\nGere a mensagem de nutrição para {touchpoint['label']}."))
+    response = response.strip().strip('"').strip("'")
+    if response.startswith('```'):
+        response = '\n'.join(response.split('\n')[1:-1])
+    return response
+
+
+@api_router.post("/nurture/start")
+async def start_nurture_sequence(request: StartNurtureRequest, current_user: dict = Depends(get_current_user)):
+    """Inicia sequência automática de nutrição D+1, D+3, D+7, D+15, D+30 para um lead"""
+    lead = await db.leads.find_one({"id": request.lead_id})
+    if not lead:
+        raise HTTPException(status_code=404, detail="Lead não encontrado")
+    
+    # Check if there's already an active sequence
+    existing = await db.nurture_sequences.find_one({"lead_id": request.lead_id, "status": "active"})
+    if existing:
+        raise HTTPException(status_code=400, detail="Lead já possui sequência ativa")
+    
+    import uuid
+    now = datetime.now(timezone.utc)
+    
+    # Generate all 5 messages with AI
+    touchpoints = []
+    for tp_template in NURTURE_TOUCHPOINTS:
+        try:
+            message = await generate_nurture_message(lead, tp_template, request.channel)
+        except Exception as e:
+            logger.error(f"Failed to generate touchpoint {tp_template['day']}: {e}")
+            message = f"Mensagem do touchpoint {tp_template['label']} (a ser gerada)"
+        
+        # Schedule date: in demo mode, minutes; in real mode, days
+        delta = timedelta(minutes=tp_template["day"]) if request.demo_mode else timedelta(days=tp_template["day"])
+        scheduled_for = now + delta
+        
+        touchpoints.append({
+            "day": tp_template["day"],
+            "label": tp_template["label"],
+            "tone": tp_template["tone"],
+            "channel": request.channel,
+            "message": message,
+            "scheduled_for": scheduled_for,
+            "status": "pending",
+            "sent_at": None,
+        })
+    
+    sequence_id = str(uuid.uuid4())
+    sequence_doc = {
+        "id": sequence_id,
+        "lead_id": request.lead_id,
+        "status": "active",
+        "touchpoints": touchpoints,
+        "channel": request.channel,
+        "demo_mode": request.demo_mode,
+        "created_at": now,
+        "created_by_id": current_user.get("id") or current_user.get("_id"),
+        "created_by_name": current_user.get("name", "Sistema"),
+        "stop_reason": None,
+        "stopped_at": None,
+    }
+    await db.nurture_sequences.insert_one(sequence_doc)
+    
+    # Log event in timeline
+    await db.events.insert_one({
+        "lead_id": request.lead_id,
+        "type": "nurture_started",
+        "title": "Sequência de nutrição iniciada",
+        "description": f"5 touchpoints agendados via {request.channel} (D+1, D+3, D+7, D+15, D+30)",
+        "metadata": {"sequence_id": sequence_id, "channel": request.channel},
+        "user_id": current_user.get("id") or current_user.get("_id"),
+        "user_name": current_user.get("name", "Sistema"),
+        "timestamp": now
+    })
+    
+    sequence_doc.pop("_id", None)
+    return sequence_doc
+
+
+@api_router.get("/nurture/{lead_id}")
+async def get_nurture_sequence(lead_id: str, current_user: dict = Depends(get_current_user)):
+    """Retorna a sequência mais recente do lead (qualquer status)"""
+    sequence = await db.nurture_sequences.find_one(
+        {"lead_id": lead_id},
+        {"_id": 0},
+        sort=[("created_at", -1)]
+    )
+    return {"sequence": sequence}
+
+
+@api_router.post("/nurture/{lead_id}/stop")
+async def stop_nurture_sequence(lead_id: str, current_user: dict = Depends(get_current_user)):
+    """Para sequência ativa manualmente"""
+    sequence = await db.nurture_sequences.find_one({"lead_id": lead_id, "status": "active"})
+    if not sequence:
+        raise HTTPException(status_code=404, detail="Nenhuma sequência ativa encontrada")
+    
+    await db.nurture_sequences.update_one(
+        {"id": sequence["id"]},
+        {"$set": {
+            "status": "stopped",
+            "stop_reason": "manual",
+            "stopped_at": datetime.now(timezone.utc)
+        }}
+    )
+    
+    await db.events.insert_one({
+        "lead_id": lead_id,
+        "type": "nurture_stopped",
+        "title": "Sequência de nutrição interrompida manualmente",
+        "description": "Sequência parada pelo time comercial",
+        "user_id": current_user.get("id") or current_user.get("_id"),
+        "user_name": current_user.get("name", "Sistema"),
+        "timestamp": datetime.now(timezone.utc)
+    })
+    
+    return {"success": True, "stop_reason": "manual"}
+
+
+@api_router.post("/nurture/process")
+async def process_pending_touchpoints(current_user: dict = Depends(get_current_user)):
+    """Processa touchpoints pendentes que já passaram do scheduled_for (manual trigger / cron)"""
+    if current_user["role"] not in ["admin", "diretoria"]:
+        raise HTTPException(status_code=403, detail="Sem permissão")
+    
+    now = datetime.now(timezone.utc)
+    active_sequences = await db.nurture_sequences.find({"status": "active"}, {"_id": 0}).to_list(1000)
+    
+    processed = 0
+    for seq in active_sequences:
+        # Check auto-stop conditions first
+        lead = await db.leads.find_one({"id": seq["lead_id"]})
+        if not lead:
+            continue
+        
+        # Auto-stop if lead became hot OR has new conversation from lead role
+        auto_stop_reason = None
+        if lead.get("classification") == "quente":
+            auto_stop_reason = "classification_hot"
+        
+        # Check if lead responded after sequence started
+        lead_responses = await db.conversations.count_documents({
+            "lead_id": seq["lead_id"],
+            "role": "lead",
+            "timestamp": {"$gt": seq["created_at"]}
+        })
+        if lead_responses > 0:
+            auto_stop_reason = "lead_responded"
+        
+        if auto_stop_reason:
+            await db.nurture_sequences.update_one(
+                {"id": seq["id"]},
+                {"$set": {
+                    "status": "paused",
+                    "stop_reason": auto_stop_reason,
+                    "stopped_at": now
+                }}
+            )
+            await db.events.insert_one({
+                "lead_id": seq["lead_id"],
+                "type": "nurture_auto_paused",
+                "title": "Sequência pausada automaticamente",
+                "description": "Lead respondeu" if auto_stop_reason == "lead_responded" else "Lead se tornou QUENTE",
+                "user_id": current_user.get("id"),
+                "user_name": "Sistema (auto)",
+                "timestamp": now
+            })
+            continue
+        
+        # Process pending touchpoints
+        updated_touchpoints = list(seq["touchpoints"])
+        any_changes = False
+        for i, tp in enumerate(updated_touchpoints):
+            if tp["status"] == "pending":
+                scheduled = tp["scheduled_for"]
+                if isinstance(scheduled, str):
+                    scheduled = datetime.fromisoformat(scheduled.replace("Z", "+00:00"))
+                # MongoDB returns naive datetimes; normalize to UTC-aware for safe comparison
+                if hasattr(scheduled, "tzinfo") and scheduled.tzinfo is None:
+                    scheduled = scheduled.replace(tzinfo=timezone.utc)
+                
+                if scheduled <= now:
+                    # Send it (create followup record)
+                    import uuid
+                    followup_id = str(uuid.uuid4())
+                    await db.followups.insert_one({
+                        "id": followup_id,
+                        "lead_id": seq["lead_id"],
+                        "message": tp["message"],
+                        "channel": tp["channel"],
+                        "status": "sent",
+                        "source": "nurture_sequence",
+                        "sequence_id": seq["id"],
+                        "touchpoint_day": tp["day"],
+                        "sent_by_id": "system",
+                        "sent_by_name": "Sistema (Nutrição)",
+                        "created_at": now,
+                        "sent_at": now,
+                    })
+                    
+                    # Log event
+                    await db.events.insert_one({
+                        "lead_id": seq["lead_id"],
+                        "type": "nurture_touchpoint_sent",
+                        "title": f"Touchpoint {tp['label']} enviado via {tp['channel']}",
+                        "description": tp["message"][:150] + ("..." if len(tp["message"]) > 150 else ""),
+                        "metadata": {"day": tp["day"], "channel": tp["channel"]},
+                        "user_id": "system",
+                        "user_name": "Sistema (Nutrição)",
+                        "timestamp": now
+                    })
+                    
+                    # Update lead last_interaction
+                    await db.leads.update_one(
+                        {"id": seq["lead_id"]},
+                        {"$set": {"last_interaction": now}}
+                    )
+                    
+                    updated_touchpoints[i]["status"] = "sent"
+                    updated_touchpoints[i]["sent_at"] = now
+                    any_changes = True
+                    processed += 1
+        
+        if any_changes:
+            # Check if all touchpoints sent → mark sequence as completed
+            all_sent = all(tp["status"] == "sent" for tp in updated_touchpoints)
+            update_data = {"touchpoints": updated_touchpoints}
+            if all_sent:
+                update_data["status"] = "completed"
+                update_data["stopped_at"] = now
+                update_data["stop_reason"] = "all_sent"
+            
+            await db.nurture_sequences.update_one({"id": seq["id"]}, {"$set": update_data})
+    
+    return {"processed": processed, "sequences_checked": len(active_sequences)}
+
+
+@api_router.get("/nurture")
+async def list_active_sequences(current_user: dict = Depends(get_current_user)):
+    """Lista todas as sequências ativas (para diretoria/admin)"""
+    if current_user["role"] not in ["admin", "diretoria"]:
+        raise HTTPException(status_code=403, detail="Sem permissão")
+    
+    sequences = await db.nurture_sequences.find(
+        {"status": {"$in": ["active", "paused"]}},
+        {"_id": 0}
+    ).sort("created_at", -1).to_list(100)
+    
+    # Enrich with lead info
+    for seq in sequences:
+        lead = await db.leads.find_one({"id": seq["lead_id"]}, {"_id": 0, "name": 1, "phone": 1, "classification": 1})
+        if lead:
+            seq["lead_name"] = lead.get("name")
+            seq["lead_phone"] = lead.get("phone")
+            seq["lead_classification"] = lead.get("classification")
+    
+    return {"sequences": sequences}
+
 # ===== STARTUP EVENTS =====
 
 @app.on_event("startup")
@@ -972,6 +1284,8 @@ async def startup_event():
     await db.notifications.create_index("timestamp")
     await db.followups.create_index("lead_id")
     await db.followups.create_index("created_at")
+    await db.nurture_sequences.create_index("lead_id")
+    await db.nurture_sequences.create_index("status")
     
     # Seed admin
     admin_email = os.environ.get("ADMIN_EMAIL", "admin@orquestrador.com")

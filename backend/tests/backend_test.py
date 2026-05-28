@@ -404,3 +404,249 @@ class TestFollowupAI:
         r = admin_session.get(f"{BASE_URL}/api/leads/{c['id']}/followups", timeout=20)
         assert r.status_code == 200
         assert r.json()["followups"] == []
+
+
+
+# --- Nurture Sequences tests ---
+class TestNurture:
+    """Tests for AI nurture sequences D+1, D+3, D+7, D+15, D+30"""
+
+    @pytest.fixture(scope="class")
+    def nurture_lead(self):
+        """Create a fresh lead for nurture tests (no active sequence)"""
+        s = requests.Session()
+        s.post(f"{BASE_URL}/api/auth/login", json=ADMIN, timeout=20)
+        payload = {
+            "name": "TEST_NurtureLead",
+            "phone": "(11) 94444-4444",
+            "email": "nurture_lead@test.com",
+            "source": "WhatsApp",
+            "enterprise": "Edificio Aurora",
+        }
+        c = s.post(f"{BASE_URL}/api/leads", json=payload, timeout=20).json()
+        # qualify to get richer ai_data
+        s.post(f"{BASE_URL}/api/ai/qualify",
+               json={"lead_id": c["id"],
+                     "message": "Quero 2 quartos ate 600k, financiamento, 90 dias"},
+               timeout=120)
+        return c["id"]
+
+    @pytest.fixture(scope="class")
+    def process_lead(self):
+        """Lead used to test /process touchpoint sending"""
+        s = requests.Session()
+        s.post(f"{BASE_URL}/api/auth/login", json=ADMIN, timeout=20)
+        payload = {
+            "name": "TEST_NurtureProcessLead",
+            "phone": "(11) 93333-3333",
+            "email": "nurture_process@test.com",
+            "source": "Site",
+            "enterprise": "Edificio Lago Azul",
+        }
+        c = s.post(f"{BASE_URL}/api/leads", json=payload, timeout=20).json()
+        return c["id"]
+
+    def test_nurture_requires_auth(self):
+        r = requests.post(f"{BASE_URL}/api/nurture/start",
+                          json={"lead_id": "x", "channel": "whatsapp", "demo_mode": True},
+                          timeout=20)
+        assert r.status_code == 401
+
+    def test_nurture_start_lead_not_found(self, admin_session):
+        r = admin_session.post(f"{BASE_URL}/api/nurture/start",
+                               json={"lead_id": "nonexistent-lead-id",
+                                     "channel": "whatsapp", "demo_mode": True},
+                               timeout=30)
+        assert r.status_code == 404
+
+    def test_nurture_start_generates_5_touchpoints(self, admin_session, nurture_lead):
+        # AI generates 5 messages -> can take ~30-60s
+        r = admin_session.post(f"{BASE_URL}/api/nurture/start",
+                               json={"lead_id": nurture_lead,
+                                     "channel": "whatsapp", "demo_mode": True},
+                               timeout=180)
+        assert r.status_code == 200, r.text
+        d = r.json()
+        assert d["lead_id"] == nurture_lead
+        assert d["status"] == "active"
+        assert d["channel"] == "whatsapp"
+        assert d["demo_mode"] is True
+        assert "_id" not in d
+        assert "id" in d
+        # 5 touchpoints with progressive tone
+        tps = d["touchpoints"]
+        assert len(tps) == 5
+        expected_days = [1, 3, 7, 15, 30]
+        expected_tones = ["amigavel", "amigavel", "profissional", "profissional", "urgente"]
+        for i, tp in enumerate(tps):
+            assert tp["day"] == expected_days[i], f"day mismatch at idx {i}"
+            assert tp["tone"] == expected_tones[i], f"tone mismatch at idx {i}: {tp['tone']}"
+            assert tp["channel"] == "whatsapp"
+            assert tp["status"] == "pending"
+            assert tp["sent_at"] is None
+            assert isinstance(tp["message"], str) and len(tp["message"]) > 10
+            assert tp["label"] == f"D+{expected_days[i]}"
+            assert tp.get("scheduled_for") is not None
+
+    def test_nurture_start_duplicate_active_returns_400(self, admin_session, nurture_lead):
+        r = admin_session.post(f"{BASE_URL}/api/nurture/start",
+                               json={"lead_id": nurture_lead,
+                                     "channel": "whatsapp", "demo_mode": True},
+                               timeout=60)
+        assert r.status_code == 400
+        assert "ativa" in r.json().get("detail", "").lower()
+
+    def test_nurture_get_returns_sequence(self, admin_session, nurture_lead):
+        r = admin_session.get(f"{BASE_URL}/api/nurture/{nurture_lead}", timeout=20)
+        assert r.status_code == 200
+        d = r.json()
+        assert "sequence" in d
+        seq = d["sequence"]
+        assert seq is not None
+        assert seq["lead_id"] == nurture_lead
+        assert seq["status"] == "active"
+        assert len(seq["touchpoints"]) == 5
+
+    def test_nurture_get_none_for_no_sequence(self, admin_session):
+        # Create fresh lead with no sequence
+        c = admin_session.post(f"{BASE_URL}/api/leads",
+                               json={"name": "TEST_NurtureEmpty",
+                                     "phone": "(11) 92222-2222", "source": "Site"},
+                               timeout=20).json()
+        r = admin_session.get(f"{BASE_URL}/api/nurture/{c['id']}", timeout=20)
+        assert r.status_code == 200
+        assert r.json()["sequence"] is None
+
+    def test_nurture_list_admin_only(self, admin_session, corretor_session):
+        # admin can list
+        r = admin_session.get(f"{BASE_URL}/api/nurture", timeout=20)
+        assert r.status_code == 200
+        d = r.json()
+        assert "sequences" in d
+        assert isinstance(d["sequences"], list)
+        # our active sequence should be there
+        ids = [s["lead_id"] for s in d["sequences"]]
+        # corretor forbidden
+        r2 = corretor_session.get(f"{BASE_URL}/api/nurture", timeout=20)
+        assert r2.status_code == 403
+
+    def test_nurture_process_requires_admin(self, corretor_session):
+        r = corretor_session.post(f"{BASE_URL}/api/nurture/process", timeout=20)
+        assert r.status_code == 403
+
+    def test_nurture_process_sends_due_touchpoints(self, admin_session, process_lead):
+        # Start nurture in demo_mode (minutes). D+1 = 1 min from now => not due immediately.
+        r = admin_session.post(f"{BASE_URL}/api/nurture/start",
+                               json={"lead_id": process_lead,
+                                     "channel": "whatsapp", "demo_mode": True},
+                               timeout=180)
+        assert r.status_code == 200
+        seq = r.json()
+        seq_id = seq["id"]
+
+        # Manually mark first touchpoint as due in past (simulate time has passed)
+        from datetime import datetime, timezone, timedelta
+        from pymongo import MongoClient
+        mongo_url = os.environ.get("MONGO_URL", "mongodb://localhost:27017")
+        db_name = os.environ.get("DB_NAME", "test_database")
+        client = MongoClient(mongo_url)
+        db = client[db_name]
+        # Set scheduled_for of first touchpoint to 5 minutes ago
+        past = datetime.now(timezone.utc) - timedelta(minutes=5)
+        result = db.nurture_sequences.update_one(
+            {"id": seq_id},
+            {"$set": {"touchpoints.0.scheduled_for": past}}
+        )
+        assert result.modified_count == 1
+
+        # Run process
+        pr = admin_session.post(f"{BASE_URL}/api/nurture/process", timeout=60)
+        assert pr.status_code == 200
+        pd = pr.json()
+        assert pd["processed"] >= 1
+
+        # Check touchpoint 0 now status 'sent'
+        seq_after = db.nurture_sequences.find_one({"id": seq_id})
+        assert seq_after["touchpoints"][0]["status"] == "sent"
+        assert seq_after["touchpoints"][0]["sent_at"] is not None
+
+        # Followup record should exist
+        fu = db.followups.find_one({"sequence_id": seq_id, "touchpoint_day": 1})
+        assert fu is not None
+        assert fu["source"] == "nurture_sequence"
+        assert fu["status"] == "sent"
+
+        # Timeline event nurture_touchpoint_sent
+        ev = db.events.find_one({"lead_id": process_lead, "type": "nurture_touchpoint_sent"})
+        assert ev is not None
+        client.close()
+
+    def test_nurture_auto_pause_when_hot(self, admin_session):
+        """When lead becomes 'quente', /process should pause the active sequence"""
+        # Create fresh lead and start sequence
+        c = admin_session.post(f"{BASE_URL}/api/leads",
+                               json={"name": "TEST_NurtureHot",
+                                     "phone": "(11) 91111-1111", "source": "Site",
+                                     "enterprise": "Edificio Solar"},
+                               timeout=20).json()
+        lead_id = c["id"]
+        r = admin_session.post(f"{BASE_URL}/api/nurture/start",
+                               json={"lead_id": lead_id,
+                                     "channel": "whatsapp", "demo_mode": True},
+                               timeout=180)
+        assert r.status_code == 200
+        seq_id = r.json()["id"]
+
+        # Mark lead as quente directly in db
+        from pymongo import MongoClient
+        mongo_url = os.environ.get("MONGO_URL", "mongodb://localhost:27017")
+        db_name = os.environ.get("DB_NAME", "test_database")
+        client = MongoClient(mongo_url)
+        db = client[db_name]
+        db.leads.update_one({"id": lead_id}, {"$set": {"classification": "quente"}})
+
+        # Process -> should auto-pause
+        pr = admin_session.post(f"{BASE_URL}/api/nurture/process", timeout=60)
+        assert pr.status_code == 200
+
+        seq_after = db.nurture_sequences.find_one({"id": seq_id})
+        assert seq_after["status"] == "paused"
+        assert seq_after["stop_reason"] == "classification_hot"
+
+        ev = db.events.find_one({"lead_id": lead_id, "type": "nurture_auto_paused"})
+        assert ev is not None
+        client.close()
+
+    def test_nurture_stop_manual(self, admin_session):
+        # Create fresh lead and start, then stop
+        c = admin_session.post(f"{BASE_URL}/api/leads",
+                               json={"name": "TEST_NurtureStop",
+                                     "phone": "(11) 90000-0000", "source": "Site",
+                                     "enterprise": "Edificio Stop"},
+                               timeout=20).json()
+        lead_id = c["id"]
+        r = admin_session.post(f"{BASE_URL}/api/nurture/start",
+                               json={"lead_id": lead_id,
+                                     "channel": "whatsapp", "demo_mode": True},
+                               timeout=180)
+        assert r.status_code == 200
+
+        r2 = admin_session.post(f"{BASE_URL}/api/nurture/{lead_id}/stop", timeout=20)
+        assert r2.status_code == 200
+        d = r2.json()
+        assert d["success"] is True
+        assert d["stop_reason"] == "manual"
+
+        # Verify timeline event
+        t = admin_session.get(f"{BASE_URL}/api/leads/{lead_id}/timeline", timeout=20).json()
+        types = [e["type"] for e in t["timeline"]]
+        assert "nurture_started" in types
+        assert "nurture_stopped" in types
+
+    def test_nurture_stop_no_active_returns_404(self, admin_session):
+        c = admin_session.post(f"{BASE_URL}/api/leads",
+                               json={"name": "TEST_NurtureNoStop",
+                                     "phone": "(11) 98888-1111", "source": "Site"},
+                               timeout=20).json()
+        r = admin_session.post(f"{BASE_URL}/api/nurture/{c['id']}/stop", timeout=20)
+        assert r.status_code == 404

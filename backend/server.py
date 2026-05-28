@@ -1032,18 +1032,21 @@ async def start_nurture_sequence(request: StartNurtureRequest, current_user: dic
         raise HTTPException(status_code=400, detail="Lead já possui sequência ativa")
     
     import uuid
+    import asyncio
     now = datetime.now(timezone.utc)
     
-    # Generate all 5 messages with AI
-    touchpoints = []
-    for tp_template in NURTURE_TOUCHPOINTS:
+    # Generate all 5 messages with AI IN PARALLEL (asyncio.gather)
+    async def safe_gen(tp_template):
         try:
-            message = await generate_nurture_message(lead, tp_template, request.channel)
+            return await generate_nurture_message(lead, tp_template, request.channel)
         except Exception as e:
             logger.error(f"Failed to generate touchpoint {tp_template['day']}: {e}")
-            message = f"Mensagem do touchpoint {tp_template['label']} (a ser gerada)"
-        
-        # Schedule date: in demo mode, minutes; in real mode, days
+            return f"Mensagem do touchpoint {tp_template['label']} (a ser gerada)"
+    
+    messages = await asyncio.gather(*[safe_gen(tp) for tp in NURTURE_TOUCHPOINTS])
+    
+    touchpoints = []
+    for tp_template, message in zip(NURTURE_TOUCHPOINTS, messages):
         delta = timedelta(minutes=tp_template["day"]) if request.demo_mode else timedelta(days=tp_template["day"])
         scheduled_for = now + delta
         

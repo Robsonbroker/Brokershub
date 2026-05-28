@@ -135,3 +135,29 @@ Visual premium semelhante a Kommo CRM, Hubspot, Pipedrive, Monday, RD Station CR
 ### Testes Iteração 4
 - Backend: 32/32 pytest PASS
 - Frontend E2E: 100% (login -> kanban -> modal 3 tabs -> gerar IA -> editar -> enviar -> histórico)
+
+## Iteração 5 - Sequências Automáticas de Nutrição IA (28/02/2026)
+
+### Sequências de Nutrição Automatizadas
+- Endpoint POST /api/nurture/start gera 5 mensagens com Claude EM PARALELO (asyncio.gather) - ~5s ao invés de ~30s
+- 5 touchpoints D+1, D+3, D+7, D+15, D+30 com tons progressivos (amigavel → profissional → urgente)
+- Modo demo (intervalos em minutos) para apresentações
+- Endpoint POST /api/nurture/{id}/stop para parar manualmente
+- Endpoint POST /api/nurture/process processa touchpoints vencidos (cron simulado)
+- Auto-pause: se lead virar QUENTE OU responder, sequência é pausada automaticamente
+- Endpoint GET /api/nurture/{id} para detalhes e GET /api/nurture (lista) para admin
+- Status: active | paused | stopped | completed
+- Cada envio cria followup record + timeline event 'nurture_touchpoint_sent'
+
+### UI Nutrição
+- Nova aba "🌱 Nutrição" no modal do Kanban (4 tabs total)
+- NurtureSequence: form de início (canal, demo_mode) com diagrama dos 5 touchpoints coloridos
+- Timeline visual quando sequência ativa: cada touchpoint com badge D+N, tom, canal, scheduled_for, status, mensagem
+- Botão "Processar pendentes" (admin) e "Parar Sequência"
+- Cards coloridos para cada D (verde→azul→roxo→laranja→vermelho)
+
+### Testes Iteração 5
+- Backend: 44/44 pytest PASS (12 novos TestNurture)
+- Frontend E2E: 100%
+- 1 bug crítico corrigido pelo testing agent: tz-aware datetime comparison em /process
+- Otimização aplicada: geração paralela com asyncio.gather (30s → 5s)

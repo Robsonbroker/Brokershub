@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import axios from 'axios';
 import Layout from '../components/Layout';
+import NurtureDashboard from '../components/NurtureDashboard';
 import {
   TrendUp,
   CurrencyCircleDollar,
@@ -170,6 +171,9 @@ const Diretoria = () => {
             )}
           </div>
         </div>
+
+        {/* Nurture Sequences Dashboard */}
+        <NurtureDashboard />
 
         {/* Key Insights */}
         <div className="bg-white rounded-xl border border-slate-200 p-6">

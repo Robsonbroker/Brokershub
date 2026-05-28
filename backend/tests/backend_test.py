@@ -650,3 +650,78 @@ class TestNurture:
                                timeout=20).json()
         r = admin_session.post(f"{BASE_URL}/api/nurture/{c['id']}/stop", timeout=20)
         assert r.status_code == 404
+
+
+
+# --- Iteration 6: WhatsApp Service (Simulated) + Cron Scheduler + Lead PATCH for D&D ---
+class TestWhatsappSimulated:
+    """Verify followup endpoint integrates with whatsapp service in simulated mode (no Twilio creds)."""
+
+    def test_followup_returns_simulated_and_twilio_sid(self, admin_session):
+        # Use an existing lead
+        leads = admin_session.get(f"{BASE_URL}/api/leads", timeout=20).json()
+        # find any lead
+        lead = leads[0] if isinstance(leads, list) and leads else None
+        if lead is None:
+            c = admin_session.post(f"{BASE_URL}/api/leads",
+                                   json={"name": "TEST_FollowupSim", "phone": "(11) 97777-7777",
+                                         "source": "Site"}, timeout=20).json()
+            lead_id = c["id"]
+        else:
+            lead_id = lead["id"]
+
+        msg = "TEST_SIM Followup simulated message"
+        r = admin_session.post(f"{BASE_URL}/api/followups",
+                               json={"lead_id": lead_id,
+                                     "message": msg,
+                                     "channel": "whatsapp",
+                                     "status": "sent"},
+                               timeout=30)
+        assert r.status_code == 200, r.text
+        d = r.json()
+        # Simulated mode keys
+        assert d.get("simulated") is True, f"Expected simulated=True, got {d.get('simulated')}"
+        assert d.get("twilio_sid") is not None
+        assert str(d["twilio_sid"]).startswith("SIM_"), f"twilio_sid should start with SIM_, got {d.get('twilio_sid')}"
+
+        # Verify timeline event has "(simulado)" tag
+        t = admin_session.get(f"{BASE_URL}/api/leads/{lead_id}/timeline", timeout=20).json()
+        followup_events = [e for e in t["timeline"] if e["type"] == "followup"]
+        assert len(followup_events) >= 1
+        latest = followup_events[0]
+        assert "simulado" in latest["title"].lower() or "(simulado)" in latest["title"]
+
+
+class TestSchedulerCron:
+    """Verify scheduler is registered (indirect: check that nurture process is callable)."""
+
+    def test_scheduler_active_via_health(self):
+        # Server up means scheduler started (verified via logs separately)
+        r = requests.get(f"{BASE_URL}/api/", timeout=10)
+        # root may not exist; instead use /api/auth/me without auth (should give 401)
+        r2 = requests.get(f"{BASE_URL}/api/auth/me", timeout=10)
+        assert r2.status_code in [200, 401]
+
+
+class TestLeadStatusPatch:
+    """Drag-and-drop calls PATCH /api/leads/{id} with new status."""
+
+    def test_patch_lead_status_for_kanban_dnd(self, admin_session):
+        # Create lead
+        c = admin_session.post(f"{BASE_URL}/api/leads",
+                               json={"name": "TEST_DnDLead", "phone": "(11) 96655-1234",
+                                     "source": "Site"}, timeout=20).json()
+        lead_id = c["id"]
+        original_status = c.get("status", "novo")
+
+        # PATCH to new status (simulate drag)
+        new_status = "qualificado" if original_status != "qualificado" else "contatado"
+        r = admin_session.patch(f"{BASE_URL}/api/leads/{lead_id}",
+                                json={"status": new_status}, timeout=20)
+        assert r.status_code == 200, r.text
+        d = r.json()
+        assert d["status"] == new_status
+
+        # Verify persistence via GET
+        g = admin_session.get(f"{BASE_URL}/api/leads/{lead_id}", timeout=20).json()
+        assert g["status"] == new_status

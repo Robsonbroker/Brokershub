@@ -17,6 +17,14 @@ import bcrypt
 import jwt
 import secrets
 from emergentintegrations.llm.chat import LlmChat, UserMessage
+from services.whatsapp import send_message as send_whatsapp_message, is_twilio_configured
+from scheduler import start_scheduler, stop_scheduler
+
+logging.basicConfig(
+    level=logging.INFO,
+    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
+)
+logger = logging.getLogger(__name__)
 
 # MongoDB connection
 mongo_url = os.environ['MONGO_URL']
@@ -909,10 +917,15 @@ Gere uma mensagem de follow-up personalizada para reengajar este lead.""")
 
 @api_router.post("/followups")
 async def save_followup(request: FollowupSaveRequest, current_user: dict = Depends(get_current_user)):
-    """Salva follow-up gerado/editado e marca como enviado"""
+    """Salva follow-up gerado/editado e marca como enviado (envia via Twilio se configurado)"""
     lead = await db.leads.find_one({"id": request.lead_id})
     if not lead:
         raise HTTPException(status_code=404, detail="Lead não encontrado")
+    
+    # Send through whatsapp service (Twilio if configured, simulated otherwise)
+    send_result = {"success": True, "simulated": True, "sid": None}
+    if request.status == "sent":
+        send_result = await send_whatsapp_message(lead["phone"], request.message, request.channel)
     
     import uuid
     followup_id = str(uuid.uuid4())
@@ -921,27 +934,28 @@ async def save_followup(request: FollowupSaveRequest, current_user: dict = Depen
         "lead_id": request.lead_id,
         "message": request.message,
         "channel": request.channel,
-        "status": request.status,
+        "status": "sent" if send_result.get("success") else "error",
         "sent_by_id": current_user.get("id") or current_user.get("_id"),
         "sent_by_name": current_user.get("name", "Sistema"),
+        "twilio_sid": send_result.get("sid"),
+        "simulated": send_result.get("simulated", True),
         "created_at": datetime.now(timezone.utc),
         "sent_at": datetime.now(timezone.utc) if request.status == "sent" else None,
     }
     await db.followups.insert_one(followup_doc)
     
-    # Log timeline event
+    delivery_tag = " (simulado)" if send_result.get("simulated") else " (Twilio)"
     await db.events.insert_one({
         "lead_id": request.lead_id,
         "type": "followup",
-        "title": f"Follow-up enviado via {request.channel}",
+        "title": f"Follow-up enviado via {request.channel}{delivery_tag}",
         "description": request.message[:150] + ("..." if len(request.message) > 150 else ""),
-        "metadata": {"channel": request.channel, "full_message": request.message},
+        "metadata": {"channel": request.channel, "simulated": send_result.get("simulated", True), "full_message": request.message},
         "user_id": current_user.get("id") or current_user.get("_id"),
         "user_name": current_user.get("name", "Sistema"),
         "timestamp": datetime.now(timezone.utc)
     })
     
-    # Update lead's last_interaction
     await db.leads.update_one(
         {"id": request.lead_id},
         {"$set": {"last_interaction": datetime.now(timezone.utc)}}
@@ -1434,9 +1448,14 @@ async def startup_event():
         f.write("- GET /api/leads\n")
         f.write("- POST /api/ai/qualify\n")
         f.write("- GET /api/dashboard/stats\n")
+    
+    # Start background scheduler for nurture cron job
+    start_scheduler(db)
+    logger.info(f"Twilio WhatsApp: {'CONFIGURED (real send)' if is_twilio_configured() else 'NOT CONFIGURED (simulated)'}")
 
 @app.on_event("shutdown")
 async def shutdown_db_client():
+    stop_scheduler()
     client.close()
 
 # Include router and middleware
@@ -1450,9 +1469,3 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
-)
-logger = logging.getLogger(__name__)

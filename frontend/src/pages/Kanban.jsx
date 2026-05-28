@@ -13,10 +13,31 @@ import {
   User,
   MagnifyingGlass,
 } from '@phosphor-icons/react';
+import {
+  DndContext,
+  closestCorners,
+  PointerSensor,
+  useSensor,
+  useSensors,
+  useDraggable,
+  useDroppable,
+  DragOverlay,
+} from '@dnd-kit/core';
+import { toast } from 'sonner';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
-const LeadCard = ({ lead, onClick }) => {
+const LeadCard = ({ lead, onClick, isDragOverlay }) => {
+  const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({
+    id: lead.id,
+    data: { lead },
+    disabled: isDragOverlay,
+  });
+
+  const style = transform
+    ? { transform: `translate3d(${transform.x}px, ${transform.y}px, 0)` }
+    : undefined;
+
   const getStatusColor = (status) => {
     const colors = {
       novo: 'border-l-blue-500 bg-blue-50/30',
@@ -44,10 +65,19 @@ const LeadCard = ({ lead, onClick }) => {
 
   return (
     <div
-      onClick={onClick}
+      ref={setNodeRef}
+      style={style}
+      {...attributes}
+      {...listeners}
+      onClick={(e) => {
+        // Avoid triggering click after drag
+        if (!isDragging) onClick?.();
+      }}
       className={`bg-white border-l-4 ${getStatusColor(
         lead.status
-      )} border border-slate-200 rounded-lg p-4 cursor-pointer hover:shadow-md transition-all duration-200`}
+      )} border border-slate-200 rounded-lg p-4 cursor-grab active:cursor-grabbing hover:shadow-md transition-shadow duration-200 ${
+        isDragging ? 'opacity-30' : ''
+      } ${isDragOverlay ? 'shadow-2xl rotate-2' : ''}`}
       data-testid={`lead-card-${lead.id}`}
     >
       <div className="flex items-start justify-between mb-3">
@@ -108,10 +138,16 @@ const LeadCard = ({ lead, onClick }) => {
 
 const KanbanColumn = ({ title, status, leads, color, onLeadClick }) => {
   const filteredLeads = leads.filter((lead) => lead.status === status);
+  const { setNodeRef, isOver } = useDroppable({ id: status });
 
   return (
     <div className="flex-shrink-0 w-80" data-testid={`kanban-column-${status}`}>
-      <div className="bg-white rounded-lg border border-slate-200 h-full flex flex-col">
+      <div
+        ref={setNodeRef}
+        className={`bg-white rounded-lg border h-full flex flex-col transition-colors duration-200 ${
+          isOver ? 'border-emerald-500 border-2 bg-emerald-50/50' : 'border-slate-200'
+        }`}
+      >
         <div className={`p-4 border-b border-slate-200 bg-${color}-50`}>
           <div className="flex items-center justify-between">
             <h3 className="font-semibold text-slate-900 text-sm">{title}</h3>
@@ -125,7 +161,9 @@ const KanbanColumn = ({ title, status, leads, color, onLeadClick }) => {
             <LeadCard key={lead.id} lead={lead} onClick={() => onLeadClick(lead)} />
           ))}
           {filteredLeads.length === 0 && (
-            <div className="text-center py-8 text-slate-400 text-sm">Nenhum lead</div>
+            <div className="text-center py-8 text-slate-400 text-sm">
+              {isOver ? 'Solte aqui' : 'Nenhum lead'}
+            </div>
           )}
         </div>
       </div>
@@ -334,6 +372,11 @@ const Kanban = () => {
   const [loading, setLoading] = useState(true);
   const [selectedLead, setSelectedLead] = useState(null);
   const [searchTerm, setSearchTerm] = useState('');
+  const [activeDragLead, setActiveDragLead] = useState(null);
+
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 8 } })
+  );
 
   useEffect(() => {
     fetchLeads();
@@ -347,6 +390,35 @@ const Kanban = () => {
       console.error('Error fetching leads:', error);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleDragStart = (event) => {
+    const lead = leads.find((l) => l.id === event.active.id);
+    setActiveDragLead(lead);
+  };
+
+  const handleDragEnd = async (event) => {
+    const { active, over } = event;
+    setActiveDragLead(null);
+    if (!over) return;
+
+    const leadId = active.id;
+    const newStatus = over.id;
+    const lead = leads.find((l) => l.id === leadId);
+    if (!lead || lead.status === newStatus) return;
+
+    // Optimistic update
+    const oldStatus = lead.status;
+    setLeads((prev) => prev.map((l) => (l.id === leadId ? { ...l, status: newStatus } : l)));
+
+    try {
+      await axios.patch(`${API}/leads/${leadId}`, { status: newStatus }, { withCredentials: true });
+      toast.success(`Lead movido para "${newStatus.replace('_', ' ')}"`);
+    } catch (error) {
+      // Revert on error
+      setLeads((prev) => prev.map((l) => (l.id === leadId ? { ...l, status: oldStatus } : l)));
+      toast.error('Erro ao mover lead');
     }
   };
 
@@ -405,20 +477,30 @@ const Kanban = () => {
           </div>
         </div>
 
-        <div className="overflow-x-auto pb-4">
-          <div className="flex gap-4" style={{ minWidth: 'max-content' }}>
-            {columns.map((column) => (
-              <KanbanColumn
-                key={column.status}
-                title={column.title}
-                status={column.status}
-                leads={filteredLeads}
-                color={column.color}
-                onLeadClick={setSelectedLead}
-              />
-            ))}
+        <DndContext
+          sensors={sensors}
+          collisionDetection={closestCorners}
+          onDragStart={handleDragStart}
+          onDragEnd={handleDragEnd}
+        >
+          <div className="overflow-x-auto pb-4">
+            <div className="flex gap-4" style={{ minWidth: 'max-content' }}>
+              {columns.map((column) => (
+                <KanbanColumn
+                  key={column.status}
+                  title={column.title}
+                  status={column.status}
+                  leads={filteredLeads}
+                  color={column.color}
+                  onLeadClick={setSelectedLead}
+                />
+              ))}
+            </div>
           </div>
-        </div>
+          <DragOverlay>
+            {activeDragLead ? <LeadCard lead={activeDragLead} isDragOverlay /> : null}
+          </DragOverlay>
+        </DndContext>
       </div>
 
       {selectedLead && <LeadDetailModal lead={selectedLead} onClose={() => setSelectedLead(null)} />}

@@ -161,3 +161,23 @@ Visual premium semelhante a Kommo CRM, Hubspot, Pipedrive, Monday, RD Station CR
 - Frontend E2E: 100%
 - 1 bug crítico corrigido pelo testing agent: tz-aware datetime comparison em /process
 - Otimização aplicada: geração paralela com asyncio.gather (30s → 5s)
+
+## Iteração 6 - Cron + WhatsApp Simulado + DnD Kanban + NurtureDashboard (28/02/2026)
+
+### 5 Features Implementadas
+1. **Modularização Parcial**: core/security.py (auth utilities), services/whatsapp.py (Twilio service), scheduler.py (APScheduler). server.py agora importa de core.security
+2. **Cron Job Real**: APScheduler com IntervalTrigger(1min) processa nurture touchpoints automaticamente. Logs: "[CRON] Nurture: processed N touchpoints"
+3. **Twilio WhatsApp (simulado)**: services/whatsapp.py detecta TWILIO_ACCOUNT_SID env. Sem credenciais retorna {success, sid: 'SIM_*', simulated: true}. Pronto para ativação real adicionando 3 env vars
+4. **Drag-and-drop Kanban**: @dnd-kit/core integrado. PointerSensor distance=8. DragOverlay rotacionado. handleDragEnd com optimistic UI + revert + toast confirmação
+5. **NurtureDashboard na Diretoria**: 3 KPIs (Ativas, Pausadas auto, Touchpoints enviados) + lista com progress bars. Polling 30s
+
+### Testes Iteração 6
+- Backend: 47/47 pytest PASS (86s)
+- Frontend E2E: 100%
+- 0 bugs encontrados
+
+### Próximas Iterações
+- Completar modularização: extrair routers/{auth,leads,ai,nurture}.py
+- DRY: process_nurture_logic compartilhada entre cron e endpoint manual
+- Ativar Twilio real (adicionar TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_WHATSAPP_FROM no .env)
+- Cleanup de dados de teste no NurtureDashboard

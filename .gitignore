@@ -82,3 +82,7 @@ backend/dist/
 # package-lock if using yarn
 package-lock.json
 frontend/node_modules/.cache/default-development/0.pack
+.env.*
+*.env
+credentials.json
+.credentials

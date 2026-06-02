@@ -1,0 +1,69 @@
+version: '3.8'
+
+services:
+  mongodb:
+    image: mongo:6.0
+    container_name: orquestrador_mongodb
+    restart: unless-stopped
+    volumes:
+      - mongodb_data:/data/db
+    networks:
+      - orquestrador_net
+    healthcheck:
+      test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile.backend
+    container_name: orquestrador_backend
+    restart: unless-stopped
+    depends_on:
+      mongodb:
+        condition: service_healthy
+    environment:
+      MONGO_URL: mongodb://mongodb:27017
+      DB_NAME: ${DB_NAME:-orquestrador}
+      JWT_SECRET: ${JWT_SECRET}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@orquestrador.com}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-Admin@2026}
+      FRONTEND_URL: ${FRONTEND_URL:-http://localhost}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
+      EMERGENT_LLM_KEY: ${EMERGENT_LLM_KEY:-}
+      TWILIO_ACCOUNT_SID: ${TWILIO_ACCOUNT_SID:-}
+      TWILIO_AUTH_TOKEN: ${TWILIO_AUTH_TOKEN:-}
+      TWILIO_WHATSAPP_FROM: ${TWILIO_WHATSAPP_FROM:-}
+    networks:
+      - orquestrador_net
+    ports:
+      - "127.0.0.1:8001:8001"
+
+  frontend:
+    build:
+      context: .
+      dockerfile: Dockerfile.frontend
+      args:
+        REACT_APP_BACKEND_URL: ${FRONTEND_URL:-http://localhost}
+    container_name: orquestrador_frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+    networks:
+      - orquestrador_net
+    ports:
+      - "80:80"
+      # Para HTTPS, descomente abaixo e adicione certificados em ./certs/
+      # - "443:443"
+      # volumes:
+      #   - ./certs:/etc/nginx/certs:ro
+
+volumes:
+  mongodb_data:
+    driver: local
+
+networks:
+  orquestrador_net:
+    driver: bridge
